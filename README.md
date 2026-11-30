@@ -1,6 +1,6 @@
 # Orbit XR
 
-Asistente full-stack que genera experiencias WebXR completas con Gemini, muestra el HTML en un iframe mientras se produce y permite conversar sobre cada versión, verla a pantalla completa y descargarla.
+Asistente full-stack que genera experiencias WebXR completas con un modelo de lenguaje intercambiable, muestra el HTML en un iframe mientras se produce y permite conversar sobre cada versión, verla a pantalla completa y descargarla.
 
 ## Funciones
 
@@ -10,17 +10,20 @@ Asistente full-stack que genera experiencias WebXR completas con Gemini, muestra
 - Documento HTML completo en un bloque plegable, seguido de una explicación Markdown.
 - Preview lateral en escritorio y superpuesto en móvil, con recarga, expansión y descarga.
 - Historial mantenido durante la sesión abierta; el HTML vigente se utiliza como base para cambios posteriores.
-- API key de Gemini utilizada únicamente por el servidor.
-- Acceso protegido por contraseña con sesión segura en cookie `HttpOnly`.
+- Varios modelos de lenguaje conectados a la vez, detrás de una sola interfaz de adaptador (`server/src/llm/`). Se elige el modelo por petición o desde el selector de la barra superior. Incluye `claude-cli` (Claude mediante la CLI de Claude Code de la máquina) y `gemini` (API de Google AI Studio).
+- API HTTP para otros clientes con tokens Bearer ([docs/api.md](docs/api.md)).
+- Acceso web protegido por contraseña con sesión segura en cookie `HttpOnly`.
 
 ## Requisitos
 
 - Node.js 20.19 o superior.
-- Una API key de [Google AI Studio](https://aistudio.google.com/app/apikey).
+- Al menos un modelo de lenguaje:
+  - `claude-cli`: [Claude Code](https://code.claude.com) instalado y con sesión iniciada (`claude auth status`).
+  - `gemini`: una API key de [Google AI Studio](https://aistudio.google.com/app/apikey).
 
 ## Configuración local
 
-Copia `.env.example` como `.env` y configura `GEMINI_API_KEY` y `ACCESS_PASSWORD`. La contraseña se valida exclusivamente en el servidor y nunca se incluye en el bundle del cliente.
+Copia `.env.example` como `.env` y configura `ACCESS_PASSWORD`, los modelos activos (`LLM_PROVIDERS` y las variables de cada adaptador) y, si otros clientes usarán la API, `API_TOKENS`. La contraseña se valida exclusivamente en el servidor y nunca se incluye en el bundle del cliente.
 
 - Para probar sesiones XR inmersivas: navegador y dispositivo compatibles, además de HTTPS o `localhost`. El usuario debe iniciar XR mediante un gesto explícito.
 - Conexión a Internet para las experiencias que carguen librerías, modelos o texturas desde CDN.
@@ -34,9 +37,12 @@ Copia `.env.example` como `.env` y configura `GEMINI_API_KEY` y `ACCESS_PASSWORD
 2. Crea `.env` en la raíz, tomando `.env.example` como base:
 
    ```env
+   LLM_PROVIDERS=claude-cli,gemini
+   LLM_DEFAULT_PROVIDER=claude-cli
+   CLAUDE_CLI_MODEL=haiku
    GEMINI_API_KEY=tu_api_key
-   GEMINI_MODEL=gemini-3.6-flash
    ACCESS_PASSWORD=una_contraseña_larga_y_segura
+   API_TOKENS=mi-cliente:token_aleatorio_de_al_menos_32_caracteres
    PORT=3000
    ```
 
@@ -60,6 +66,8 @@ El servidor de producción entrega la aplicación compilada en `http://localhost
 
 ## Despliegue en Railway
 
+> El adaptador `claude-cli` necesita la CLI de Claude autenticada en la máquina, así que no funciona en Railway. En producción activa solo adaptadores con clave de API, por ejemplo `LLM_PROVIDERS=gemini` (ver [Modelos de lenguaje](docs/api.md#modelos-de-lenguaje)).
+
 El repositorio está preparado para desplegarse como **un único servicio**: Railway compila el cliente y el servidor, y Express sirve tanto la API como los archivos estáticos. La configuración en `railway.json` define Railpack, los comandos de build y arranque, el healthcheck y la política de reinicio.
 
 ### Desde GitHub
@@ -69,18 +77,13 @@ El repositorio está preparado para desplegarse como **un único servicio**: Rai
 3. En **Variables**, agrega:
 
    ```env
+   LLM_PROVIDERS=gemini
    GEMINI_API_KEY=tu_api_key_real
    ACCESS_PASSWORD=una_contraseña_larga_y_segura
-   GEMINI_MODEL=gemini-3.6-flash
+   API_TOKENS=mi-cliente:token_aleatorio_de_al_menos_32_caracteres
    ```
 
-   `GEMINI_MODEL` es opcional. No definas `PORT`: Railway lo asigna automáticamente.
-
-   Opcionales, para acotar el uso de Gemini: `CHAT_REQUESTS_PER_SESSION` (solicitudes por sesión cada 15 minutos, 30 por defecto) y `CHAT_REQUESTS_PER_HOUR` (techo por hora sumando todas las sesiones, 300 por defecto). Cada solicitud puede hacer más de una llamada al modelo (corrección de piezas inválidas o fallback a HTML libre) y cada reparación automática cuenta como una solicitud más.
-
-   Opcional, para velocidad: `GEMINI_THINKING_LEVEL` (`minimal`, `low`, `medium`, `high` o `default`). Sin valor, los modelos Gemini 3 usan `low`, que responde varias veces más rápido; `default` vuelve al razonamiento propio del modelo.
-
-   En Railway el servidor toma la IP del cliente del header `X-Real-IP`, que pone el proxy de Railway, para contar los intentos de login por persona y no por proxy. Fuera de Railway se usa la IP del socket; si hay otro proxy delante, define `CLIENT_IP_HEADER` con el header que traiga la IP real.
+   `API_TOKENS` es opcional. No definas `PORT`: Railway lo asigna automáticamente.
 4. En **Settings → Networking**, genera un dominio público. Railway volverá a desplegar automáticamente con cada push a la rama conectada.
 
 ### Desde la CLI
@@ -89,7 +92,7 @@ Con la [CLI de Railway](https://docs.railway.com/cli) instalada y autenticada, e
 
 ```bash
 railway init
-railway variables set GEMINI_API_KEY=tu_api_key_real ACCESS_PASSWORD=una_contraseña_larga_y_segura
+railway variables set LLM_PROVIDERS=gemini GEMINI_API_KEY=tu_api_key_real ACCESS_PASSWORD=una_contraseña_larga_y_segura
 railway up
 railway domain
 ```
@@ -100,18 +103,16 @@ Comprueba el despliegue en `https://TU-DOMINIO/api/health`. Debe responder con `
 
 ## API
 
-- `GET /api/health`: devuelve el estado y modelo configurado.
-- `POST /api/chat`: responde `429` con `Retry-After` al superar el límite por sesión o el techo por hora. Recibe `{ "messages": [...], "currentHtml": "..." }` y transmite líneas NDJSON con eventos `delta`, `doc` (borrador de la base para la vista en vivo), `final`, `done` o `error`.
-- `GET /api/chat/base`: requiere sesión; devuelve la escena vacía de la base, que el cliente monta desde el primer borrador.
+- `GET /api/health`: estado y modelos de lenguaje activos.
+- `GET /api/providers`: modelos activos con su nombre y el predeterminado (requiere autenticación).
+- `POST /api/chat`: recibe `{ "messages": [...], "currentHtml": "...", "provider": "..." }` y transmite líneas NDJSON (`delta`, `status`, `final`, `done`, `error`), o devuelve un único JSON con `?stream=false`.
 
-El cliente conserva únicamente resúmenes en el historial enviado al modelo y adjunta por separado la última versión HTML terminada. No se utiliza base de datos ni almacenamiento persistente del navegador.
+Otros clientes acceden con `Authorization: Bearer <token>`. La referencia completa, con ejemplos, está en [docs/api.md](docs/api.md).
 
-## Base en vivo
+El frontend conserva únicamente resúmenes en el historial enviado al modelo y adjunta por separado la última versión HTML terminada. No se utiliza base de datos ni almacenamiento persistente del navegador.
 
-Toda experiencia parte de una base fija (`server/runtime/profeia-base.js` y `.css`): un HTML con A-Frame que contiene el runtime y un documento JSON con entorno, entidades 3D, interfaz, estilos, acciones y scripts (`server/src/base/schema.ts`). La primera solicitud parte de la escena vacía.
+## Motor de escenas
 
-El modelo no reescribe el HTML: responde con operaciones en `<webxr-ops>`, una por línea (`reset`, `meta`, `env`, `set`, `merge`, `remove`). Mientras llegan, el servidor las aplica a un borrador y emite eventos `doc`; el cliente los manda al iframe por `postMessage` y la escena se ve crecer sin recargar. Al cerrar el bloque, el servidor aplica todas las operaciones de forma atómica, valida el documento y entrega el HTML final de la base en `<webxr-html>`, que sigue sirviendo para la descarga y como contexto de la próxima solicitud.
+El modelo puede producir una escena JSON en `<webxr-scene>`. El servidor valida sus objetos y referencias, inserta el contenido en una plantilla A-Frame y entrega al cliente el mismo formato `<webxr-html>` que ya usa para la vista previa y la descarga. La plantilla incluye controles, interfaz, iluminación, suelo e interacciones de información, cambio de color, visibilidad y giro. La especificación queda dentro del HTML final para que una solicitud posterior pueda modificarla sin volver a enviar todo el documento al modelo.
 
-Los cambios de color, posición, texto, estilos y entorno se aplican sobre los mismos elementos y conservan el estado de la interacción. Agregar o quitar elementos con scripts reconstruye la escena dentro del mismo iframe. Si las operaciones no se pueden aplicar, el servidor pide una corrección una vez con el motivo; si vuelve a fallar, la experiencia anterior queda igual y el chat lo avisa. Las correcciones automáticas por errores de ejecución recargan el iframe desde cero.
-
-Cuando la solicitud requiere otro motor (por ejemplo Three.js puro), el modelo puede devolver HTML completo en `<webxr-html>`, que pasa sin cambios y se carga como antes.
+Cuando la solicitud requiere mecánicas fuera de ese esquema, el modelo genera el HTML completo como antes. Si devuelve una escena compacta inválida, el servidor solicita una versión HTML libre antes de responder al cliente. La vista previa y su reparación automática se aplican a ambas rutas.

@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import request from "supertest";
-import { createApp, ensureAssistantResponse } from "../src/app.js";
-import { emptyDoc } from "../src/base/schema.js";
+import { createApp, parseApiTokens } from "../src/app.js";
 
 const ACCESS_PASSWORD = "contraseña-de-prueba";
+const API_TOKEN = "token-de-prueba-con-mas-de-32-caracteres";
+const PROVIDERS = [
+  { id: "falso", label: "Falso", model: "modelo-prueba" },
+  { id: "otro", label: "Otro", model: "modelo-2" },
+];
 
-async function* chunks(...values: Array<string | { kind: "doc"; doc: ReturnType<typeof emptyDoc> }>) {
+async function* chunks(...values: string[]) {
   for (const value of values) yield value;
 }
 
@@ -14,13 +18,14 @@ function eventsFrom(responseText: string) {
   return responseText.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-type AppOptions = Parameters<typeof createApp>[0];
-
-function testApp(
-  generateReply: AppOptions["generateReply"] = async () => chunks("ok"),
-  options: Partial<AppOptions> = {},
-) {
-  return createApp({ generateReply, model: "modelo-prueba", accessPassword: ACCESS_PASSWORD, ...options });
+function testApp(generateReply: Parameters<typeof createApp>[0]["generateReply"] = async () => chunks("ok")) {
+  return createApp({
+    generateReply,
+    providers: PROVIDERS,
+    defaultProvider: "falso",
+    accessPassword: ACCESS_PASSWORD,
+    apiTokens: parseApiTokens(`pruebas:${API_TOKEN}`),
+  });
 }
 
 async function authenticatedAgent(app: ReturnType<typeof createApp>) {
@@ -33,7 +38,7 @@ describe("API del asistente WebXR", () => {
   it("reporta su estado", async () => {
     const app = testApp();
     const response = await request(app).get("/api/health").expect(200);
-    assert.deepEqual(response.body, { ok: true, model: "modelo-prueba" });
+    assert.deepEqual(response.body, { ok: true, defaultProvider: "falso", providers: ["falso", "otro"] });
   });
 
   it("bloquea el chat hasta ingresar la contraseña correcta", async () => {
@@ -62,7 +67,7 @@ describe("API del asistente WebXR", () => {
     assert.deepEqual(eventsFrom(response.text), [
       { type: "delta", text: "Recibí: Hola" },
       { type: "delta", text: " con 13 caracteres" },
-      { type: "final", text: "<assistant-response>Recibí: Hola con 13 caracteres</assistant-response>" },
+      { type: "final", text: "Recibí: Hola con 13 caracteres", provider: "falso" },
       { type: "done" },
     ]);
   });
@@ -83,27 +88,20 @@ describe("API del asistente WebXR", () => {
     assert.deepEqual(events[3], { type: "done" });
   });
 
-  it("manda los documentos intermedios de la base como eventos doc", async () => {
-    const doc = emptyDoc();
-    const app = testApp(async () => chunks({ kind: "doc", doc }, "<assistant-response>Listo</assistant-response>"));
+  it("avisa que se está aplicando un parche sin incluirlo en la respuesta final", async () => {
+    async function* patchedStream() {
+      yield { phase: "patching" as const };
+      yield "<assistant-response>Cambié el cielo</assistant-response>";
+    }
+    const app = testApp(async () => patchedStream());
     const agent = await authenticatedAgent(app);
-    const response = await agent.post("/api/chat").send({ messages: [{ role: "user", content: "Hola" }] }).expect(200);
-    assert.deepEqual(eventsFrom(response.text), [
-      { type: "doc", doc },
-      { type: "delta", text: "<assistant-response>Listo</assistant-response>" },
-      { type: "final", text: "<assistant-response>Listo</assistant-response>" },
-      { type: "done" },
-    ]);
-  });
+    const response = await agent.post("/api/chat").send({ messages: [{ role: "user", content: "Cambia el cielo" }] }).expect(200);
+    const events = eventsFrom(response.text);
 
-  it("entrega la escena vacía instrumentada solo con sesión", async () => {
-    const app = testApp();
-    await request(app).get("/api/chat/base").expect(401);
-    const agent = await authenticatedAgent(app);
-    const response = await agent.get("/api/chat/base").expect(200).expect("Content-Type", /text\/html/);
-    assert.match(response.text, /profeia-preview-monitor/);
-    assert.match(response.text, /id="profeia-base-doc"/);
-    assert.ok(response.text.indexOf("profeia-preview-monitor") < response.text.indexOf("ProfeIA base runtime"));
+    assert.deepEqual(events[0], { type: "status", phase: "patching" });
+    assert.deepEqual(events[1], { type: "delta", text: "<assistant-response>Cambié el cielo</assistant-response>" });
+    assert.equal(events[2]?.type, "final");
+    assert.doesNotMatch(String(events[2]?.text), /patching/);
   });
 
   it("rechaza historiales y HTML actual inválidos", async () => {
@@ -140,67 +138,110 @@ describe("API del asistente WebXR", () => {
     const agent = await authenticatedAgent(app);
     await agent.post("/api/chat").send({ messages: [{ role: "user", content: "Hola" }] }).expect(502);
   });
+});
 
-  it("cuenta los intentos de login por la IP real del cliente detrás del proxy", async () => {
-    const app = testApp(undefined, { clientIpHeader: "X-Real-IP" });
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await request(app).post("/api/auth/login").set("X-Real-IP", "203.0.113.7").send({ password: "mala" }).expect(401);
-    }
-    await request(app).post("/api/auth/login").set("X-Real-IP", "203.0.113.7").send({ password: ACCESS_PASSWORD }).expect(429);
-    await request(app).post("/api/auth/login").set("X-Real-IP", "198.51.100.9").send({ password: ACCESS_PASSWORD }).expect(200);
+describe("Acceso por token de API", () => {
+  const body = { messages: [{ role: "user", content: "Hola" }] };
+
+  it("acepta un token Bearer válido sin sesión", async () => {
+    const app = testApp(async () => chunks("<assistant-response>Hola</assistant-response>"));
+    const response = await request(app).post("/api/chat").set("Authorization", `Bearer ${API_TOKEN}`).send(body).expect(200);
+    assert.equal(eventsFrom(response.text).at(-1)?.type, "done");
   });
 
-  it("ignora el header de IP si no está configurado", async () => {
+  it("rechaza tokens inválidos o ausentes", async () => {
     const app = testApp();
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await request(app).post("/api/auth/login").set("X-Real-IP", `203.0.113.${attempt}`).send({ password: "mala" }).expect(401);
+    const invalid = await request(app).post("/api/chat").set("Authorization", "Bearer otro-token").send(body).expect(401);
+    assert.match(String(invalid.headers["www-authenticate"]), /invalid_token/);
+    await request(app).post("/api/chat").send(body).expect(401);
+  });
+
+  it("limita los intentos con tokens inválidos", async () => {
+    const app = testApp();
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      await request(app).post("/api/chat").set("Authorization", "Bearer malo").send(body).expect(401);
     }
-    await request(app).post("/api/auth/login").set("X-Real-IP", "198.51.100.9").send({ password: ACCESS_PASSWORD }).expect(429);
+    await request(app).post("/api/chat").set("Authorization", `Bearer ${API_TOKEN}`).send(body).expect(429);
   });
 
-  it("limita las solicitudes de chat por sesión sin llamar al modelo", async () => {
-    let calls = 0;
-    const app = testApp(async () => { calls += 1; return chunks("<assistant-response>ok</assistant-response>"); }, { chatRequestsPerSession: 2 });
-    const agent = await authenticatedAgent(app);
-    const other = await authenticatedAgent(app);
-    const body = { messages: [{ role: "user", content: "Hola" }] };
-    await agent.post("/api/chat").send(body).expect(200);
-    await agent.post("/api/chat").send(body).expect(200);
-    const blocked = await agent.post("/api/chat").send(body).expect(429);
-    assert.ok(Number(blocked.headers["retry-after"]) > 0);
-    await other.post("/api/chat").send(body).expect(200);
-    assert.equal(calls, 3);
+  it("devuelve JSON completo con stream=false", async () => {
+    const document = "<!doctype html><html><head></head><body>XR</body></html>";
+    const app = testApp(async () => chunks(`<webxr-html>${document}</webxr-html>`, "<assistant-response>Listo</assistant-response>"));
+    const response = await request(app)
+      .post("/api/chat?stream=false")
+      .set("Authorization", `Bearer ${API_TOKEN}`)
+      .send(body)
+      .expect(200)
+      .expect("Content-Type", /application\/json/);
+    assert.equal(response.body.response, "Listo");
+    assert.match(response.body.html, /^<!doctype html>/);
+    assert.match(response.body.html, /profeia-preview-monitor/);
+    assert.match(response.body.raw, /<assistant-response>Listo<\/assistant-response>/);
   });
 
-  it("aplica un techo global de solicitudes de chat", async () => {
-    let calls = 0;
-    const app = testApp(async () => { calls += 1; return chunks("<assistant-response>ok</assistant-response>"); }, { chatRequestsPerHour: 2 });
-    const body = { messages: [{ role: "user", content: "Hola" }] };
-    await (await authenticatedAgent(app)).post("/api/chat").send(body).expect(200);
-    await (await authenticatedAgent(app)).post("/api/chat").send(body).expect(200);
-    const response = await (await authenticatedAgent(app)).post("/api/chat").send(body).expect(429);
-    assert.match(response.body.error, /límite de uso/);
-    assert.equal(calls, 2);
+  it("acepta \"model\" como alias de \"assistant\"", async () => {
+    let received: string[] = [];
+    const app = testApp(async (messages) => {
+      received = messages.map((message) => message.role);
+      return chunks("ok");
+    });
+    await request(app)
+      .post("/api/chat")
+      .set("Authorization", `Bearer ${API_TOKEN}`)
+      .send({ messages: [{ role: "user", content: "a" }, { role: "model", content: "b" }, { role: "user", content: "c" }] })
+      .expect(200);
+    assert.deepEqual(received.slice(0, 3), ["user", "assistant", "user"]);
+  });
+
+  it("valida el formato de API_TOKENS", () => {
+    assert.deepEqual(parseApiTokens(undefined), []);
+    assert.throws(() => parseApiTokens("sin-separador"), /nombre:token/);
+    assert.throws(() => parseApiTokens("corto:abc"), /32 caracteres/);
+    assert.throws(() => parseApiTokens(`a:${API_TOKEN},a:${API_TOKEN}x`), /repetido/);
+  });
+
+  it("solo envía CORS a los orígenes configurados", async () => {
+    const app = createApp({
+      generateReply: async () => chunks("ok"),
+      providers: PROVIDERS,
+      defaultProvider: "falso",
+      accessPassword: ACCESS_PASSWORD,
+      corsOrigins: ["https://permitido.example"],
+    });
+    const allowed = await request(app).options("/api/chat").set("Origin", "https://permitido.example").expect(204);
+    assert.equal(allowed.headers["access-control-allow-origin"], "https://permitido.example");
+    const other = await request(app).options("/api/chat").set("Origin", "https://otro.example").expect(204);
+    assert.equal(other.headers["access-control-allow-origin"], undefined);
   });
 });
 
-describe("resumen de la respuesta", () => {
-  const scene = "<webxr-html><!doctype html><html></html></webxr-html>\n";
+describe("Varios proveedores de LLM", () => {
+  const body = { messages: [{ role: "user", content: "Hola" }] };
 
-  it("deja intacto un resumen bien formado", () => {
-    const value = `${scene}<assistant-response>Listo</assistant-response>`;
-    assert.equal(ensureAssistantResponse(value), value);
+  it("usa el predeterminado o el proveedor pedido y lo informa", async () => {
+    const used: (string | undefined)[] = [];
+    const app = testApp(async (_messages, _html, options) => {
+      used.push(options?.provider);
+      return chunks("<assistant-response>ok</assistant-response>");
+    });
+    const auth = { Authorization: `Bearer ${API_TOKEN}` };
+    const byDefault = await request(app).post("/api/chat?stream=false").set(auth).send(body).expect(200);
+    const chosen = await request(app).post("/api/chat?stream=false").set(auth).send({ ...body, provider: "otro" }).expect(200);
+    assert.deepEqual(used, ["falso", "otro"]);
+    assert.equal(byDefault.body.provider, "falso");
+    assert.equal(chosen.body.provider, "otro");
   });
 
-  it("cierra un resumen cortado sin llamar al modelo", () => {
-    assert.equal(ensureAssistantResponse(`${scene}<assistant-response>Agregué el cubo`), `${scene.trimEnd()}\n<assistant-response>Agregué el cubo</assistant-response>`);
+  it("rechaza proveedores desconocidos", async () => {
+    const app = testApp();
+    const response = await request(app).post("/api/chat").set("Authorization", `Bearer ${API_TOKEN}`).send({ ...body, provider: "inexistente" }).expect(400);
+    assert.match(response.body.error, /falso, otro/);
   });
 
-  it("usa uno por defecto si falta o viene vacío o repetido", () => {
-    for (const tail of ["", "<assistant-response></assistant-response>", "<assistant-response>a</assistant-response><assistant-response>b</assistant-response>"]) {
-      const fixed = ensureAssistantResponse(`${scene}${tail}`);
-      assert.match(fixed, /<\/webxr-html>\n<assistant-response>.+<\/assistant-response>$/);
-      assert.equal(fixed.split("<assistant-response>").length, 2);
-    }
+  it("lista los proveedores solo a clientes autenticados", async () => {
+    const app = testApp();
+    await request(app).get("/api/providers").expect(401);
+    const response = await request(app).get("/api/providers").set("Authorization", `Bearer ${API_TOKEN}`).expect(200);
+    assert.deepEqual(response.body, { default: "falso", providers: PROVIDERS });
   });
 });
