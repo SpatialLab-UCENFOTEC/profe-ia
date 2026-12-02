@@ -217,14 +217,15 @@ export function createApp({
     response.json({ ok: true, defaultProvider, providers: providers.map((provider) => provider.id) });
   });
 
-  let warnedMissingIpHeader = false;
+  let lastIpHeaderWarning = 0;
   const clientIp = (request: express.Request) => {
     if (ipHeader) {
       // El último valor es el que agregó el proxy de confianza; los anteriores los puede inventar el cliente.
       const forwarded = request.get(ipHeader)?.split(",").at(-1)?.trim();
       if (forwarded && isIP(forwarded)) return forwarded;
-      if (!warnedMissingIpHeader) {
-        warnedMissingIpHeader = true;
+      // Un aviso cada 10 minutos: si la cabecera falta siempre, todos comparten el contador del proxy.
+      if (Date.now() - lastIpHeaderWarning > 10 * 60_000) {
+        lastIpHeaderWarning = Date.now();
         console.warn(`La cabecera ${ipHeader} no trae una IP válida; se usa la IP de la conexión, que detrás de un proxy es la del proxy.`);
       }
     }

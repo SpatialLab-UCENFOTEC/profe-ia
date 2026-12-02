@@ -96,7 +96,6 @@ export function createClaudeCliProvider({ model, command = "claude", maxOutputTo
 
       const abort = () => child.kill();
       signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted) abort();
 
       child.stdin.on("error", () => undefined);
       child.stdin.end(serializeConversation(messages), "utf8");

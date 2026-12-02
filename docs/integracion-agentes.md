@@ -103,7 +103,7 @@ Una generación nueva tarda entre 10 segundos y un par de minutos; un cambio sob
 
 ## 4. Reparación automática
 
-El modelo a veces escribe JavaScript que falla en el navegador. `mountExperience` lo detecta y entrega un texto `<ERRORS>...</ERRORS>`; el backend lo manda de vuelta con `session.repair`, que usa el HTML vigente como base. `repair` solo acepta ese formato (hasta 7600 caracteres): como el texto llega desde el navegador, así un estudiante no puede colar un pedido libre por ese camino.
+El modelo a veces escribe JavaScript que falla en el navegador. `mountExperience` lo detecta y entrega un texto `<ERRORS>...</ERRORS>`; el backend lo manda de vuelta con `session.repair`, que usa el HTML vigente como base. `repair` solo acepta ese formato (hasta 7600 caracteres, empezando por un error numerado). Eso acota lo que entra por este camino, pero no lo vuelve confiable: el texto de los errores sale del navegador del estudiante y del HTML que escribió el modelo, así que trátalo como cualquier pedido del estudiante. Si llega una reparación después de un pedido nuevo, corrige la versión nueva; puedes descartarla si el HTML cambió desde que se informó el error.
 
 ```js
 // Intentos por estudiante y por experiencia: se reinician solo con un pedido nuevo, no al reparar.
@@ -137,7 +137,7 @@ await db.save(studentId, JSON.stringify(session));     // { history, html }
 sessionFor(studentId).restore(JSON.parse(await db.load(studentId)));
 ```
 
-El historial se recorta solo a los últimos 30 mensajes, que es lo que acepta la API. Los pedidos sobre una misma sesión se encolan: si llegan dos a la vez, el segundo parte del resultado del primero.
+El historial se recorta solo a los últimos 30 mensajes, que es lo que acepta la API. Los pedidos sobre una misma sesión se encolan: si llegan dos a la vez, el segundo parte del resultado del primero (y espera a que termine, hasta el `timeoutMs`).
 
 ## Seguridad
 

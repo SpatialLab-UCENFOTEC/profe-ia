@@ -57,7 +57,7 @@ Cada generación consume el modelo de lenguaje, que cuesta. Para que un cliente 
 | `CHAT_REQUESTS_PER_SESSION` | 30 | 15 minutos | Peticiones de cada sesión web con contraseña. |
 | `CHAT_REQUESTS_PER_HOUR` | 300 | 1 hora | Peticiones de todos los clientes juntos. |
 
-Al superar uno, la respuesta es `429` con `Retry-After` y el modelo no se llama. Los contadores viven en memoria: se reinician con el servicio.
+Al superar uno, la respuesta es `429` con `Retry-After` y el modelo no se llama. Son ventanas fijas (en el cambio de ventana puede entrar casi el doble en poco tiempo) y viven en memoria: se reinician con el servicio.
 
 - El límite por hora es un techo de gasto, no un reparto: con los valores por defecto un solo token puede usarlo entero (120 cada 15 minutos son hasta 480 por hora) y, mientras dure, todos los clientes y la web reciben `429`. Si hay varios clientes, ajusta `CHAT_REQUESTS_PER_API_CLIENT` para que cada uno quede por debajo del total.
 - El límite por sesión web cuenta por cookie: quien tiene la contraseña puede volver a entrar y obtener otra sesión. Lo acota el límite por hora.

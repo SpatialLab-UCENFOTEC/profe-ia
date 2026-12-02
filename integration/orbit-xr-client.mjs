@@ -33,6 +33,9 @@ export const WEBXR_TOOL = {
 };
 
 const MAX_MESSAGES = 30;
+/** errorsPrompt de orbit-xr-frame.js: hasta 7500 caracteres de errores más el envoltorio. */
+export const MAX_ERRORS_PROMPT_LENGTH = 7_600;
+const ERRORS_PROMPT = /^<ERRORS>\n1\. (runtime-error|unhandled-rejection|resource-error|startup-timeout): [\s\S]*\n<\/ERRORS>$/;
 const MAX_MESSAGE_LENGTH = 8_000;
 
 export class OrbitApiError extends Error {
@@ -71,7 +74,8 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
   async function generate({ messages, currentHtml, signal, onProgress }) {
     const timeout = AbortSignal.timeout(timeoutMs);
     const timedOut = (error) => {
-      if (timeout.aborted && !signal?.aborted) return new OrbitApiError(`Orbit XR no terminó en ${Math.round(timeoutMs / 1000)} s.`, 504);
+      const aborted = error?.name === "TimeoutError" || error?.name === "AbortError";
+      if (aborted && timeout.aborted && !signal?.aborted) return new OrbitApiError(`Orbit XR no terminó en ${Math.round(timeoutMs / 1000)} s.`, 504);
       return error;
     };
     let res;
@@ -86,7 +90,10 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
       throw timedOut(error);
     }
     if (!res.ok) {
-      const data = await res.json().catch(() => ({}));
+      const data = await res.json().catch(() => {
+        res.body?.cancel().catch(() => undefined);
+        return {};
+      });
       const retryAfter = Number(res.headers.get("retry-after")) || undefined;
       throw new OrbitApiError(data.error || `Orbit XR respondió ${res.status}.`, res.status, retryAfter);
     }
@@ -147,7 +154,7 @@ export function createExperienceSession(client) {
   // Un pedido a la vez por sesión: dos en paralelo partirían del mismo historial y uno pisaría al otro.
   let queue = Promise.resolve();
   const enqueue = (task) => {
-    const run = queue.then(task, task);
+    const run = queue.then(task);
     queue = run.catch(() => undefined);
     return run;
   };
@@ -173,9 +180,10 @@ export function createExperienceSession(client) {
      * `mountExperience` (orbit-xr-frame.js) cuando la experiencia falla en el navegador.
      */
     repair: (errorsPrompt, options) => {
-      // Solo el texto que arma el módulo del navegador: así un estudiante no puede colar texto libre.
+      // Solo el formato que arma el módulo del navegador. Acota lo que llega por este camino, pero el
+      // texto de los errores sale del navegador: no es más confiable que un pedido del estudiante.
       const text = typeof errorsPrompt === "string" ? errorsPrompt.trim() : "";
-      if (!/^<ERRORS>\n[\s\S]*\n<\/ERRORS>$/.test(text) || text.length > 7_600) {
+      if (!ERRORS_PROMPT.test(text) || text.length > MAX_ERRORS_PROMPT_LENGTH) {
         return Promise.reject(new Error("repair solo acepta el texto <ERRORS>...</ERRORS> de mountExperience."));
       }
       return enqueue(() => send(text, options));
