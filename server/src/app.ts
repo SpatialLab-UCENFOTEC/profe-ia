@@ -1,8 +1,10 @@
 import express, { type ErrorRequestHandler } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import path from "node:path";
 import type { ChatMessage, GenerateReply, ProviderInfo, ReplyChunk } from "./types.js";
 import { instrumentGeneratedResponse } from "./previewMonitor.js";
+import { createRateLimiter } from "./rateLimit.js";
 
 const MAX_MESSAGES = 30;
 const MAX_MESSAGE_LENGTH = 8_000;
@@ -10,17 +12,19 @@ const MAX_HTML_LENGTH = 250_000;
 const SESSION_COOKIE = "profeia_session";
 const SESSION_DURATION_MS = 12 * 60 * 60 * 1000;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const MAX_LOGIN_ATTEMPTS = 5;
+// Un aula entera suele salir a Internet por la misma IP: el límite tiene que aguantar
+// varios errores de tipeo sin dejar afuera a todos.
+const MAX_LOGIN_ATTEMPTS = 20;
 const MAX_TOKEN_FAILURES = 10;
 const MIN_TOKEN_LENGTH = 32;
+const CHAT_CLIENT_WINDOW_MS = 15 * 60 * 1000;
+const CHAT_GLOBAL_WINDOW_MS = 60 * 60 * 1000;
+export const DEFAULT_CHAT_REQUESTS_PER_SESSION = 30;
+export const DEFAULT_CHAT_REQUESTS_PER_API_CLIENT = 120;
+export const DEFAULT_CHAT_REQUESTS_PER_HOUR = 300;
 
 interface Session {
   expiresAt: number;
-}
-
-interface LoginAttempts {
-  count: number;
-  resetAt: number;
 }
 
 /** Cliente externo autorizado a usar la API con un token Bearer. */
@@ -68,25 +72,6 @@ function bearerToken(header: string | undefined) {
   return header?.match(/^Bearer\s+(.+)$/i)?.[1].trim();
 }
 
-function createAttemptLimiter(maxAttempts: number) {
-  const attempts = new Map<string, LoginAttempts>();
-  return {
-    retryAfter(key: string, now = Date.now()) {
-      const current = attempts.get(key);
-      return current && current.resetAt > now && current.count >= maxAttempts ? Math.ceil((current.resetAt - now) / 1000) : 0;
-    },
-    fail(key: string, now = Date.now()) {
-      const previous = attempts.get(key);
-      const current = previous && previous.resetAt > now ? previous : { count: 0, resetAt: now + LOGIN_WINDOW_MS };
-      current.count += 1;
-      attempts.set(key, current);
-    },
-    reset(key: string) {
-      attempts.delete(key);
-    },
-  };
-}
-
 function hash(value: string) {
   return createHash("sha256").update(value).digest();
 }
@@ -99,7 +84,12 @@ function cookieValue(cookieHeader: string | undefined, name: string) {
   if (!cookieHeader) return undefined;
   for (const part of cookieHeader.split(";")) {
     const [key, ...value] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(value.join("="));
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(value.join("="));
+    } catch {
+      return undefined;
+    }
   }
   return undefined;
 }
@@ -166,14 +156,41 @@ export interface AppOptions {
   /** Orígenes de navegador autorizados a llamar a la API (CORS). */
   corsOrigins?: string[];
   clientDist?: string;
+  /**
+   * Header con la IP real del cliente que pone el proxy de entrada (en Railway, `x-real-ip`).
+   * Sin él, los límites usan la IP del socket, que detrás de un proxy es la del proxy.
+   */
+  clientIpHeader?: string;
+  /** Solicitudes a /api/chat por sesión web cada 15 minutos. */
+  chatRequestsPerSession?: number;
+  /** Solicitudes a /api/chat por token de API cada 15 minutos. */
+  chatRequestsPerApiClient?: number;
+  /** Solicitudes a /api/chat por hora sumando todos los clientes: el techo de uso del modelo. */
+  chatRequestsPerHour?: number;
 }
 
-export function createApp({ generateReply, providers, defaultProvider, accessPassword, apiTokens = [], corsOrigins = [], clientDist }: AppOptions) {
+export function createApp({
+  generateReply,
+  providers,
+  defaultProvider,
+  accessPassword,
+  apiTokens = [],
+  corsOrigins = [],
+  clientDist,
+  clientIpHeader,
+  chatRequestsPerSession = DEFAULT_CHAT_REQUESTS_PER_SESSION,
+  chatRequestsPerApiClient = DEFAULT_CHAT_REQUESTS_PER_API_CLIENT,
+  chatRequestsPerHour = DEFAULT_CHAT_REQUESTS_PER_HOUR,
+}: AppOptions) {
   const providerIds = new Set(providers.map((provider) => provider.id));
   const app = express();
   const sessions = new Map<string, Session>();
-  const loginLimiter = createAttemptLimiter(MAX_LOGIN_ATTEMPTS);
-  const tokenLimiter = createAttemptLimiter(MAX_TOKEN_FAILURES);
+  const loginLimiter = createRateLimiter(MAX_LOGIN_ATTEMPTS, LOGIN_WINDOW_MS);
+  const tokenLimiter = createRateLimiter(MAX_TOKEN_FAILURES, LOGIN_WINDOW_MS);
+  const sessionChatLimiter = createRateLimiter(chatRequestsPerSession, CHAT_CLIENT_WINDOW_MS);
+  const apiChatLimiter = createRateLimiter(chatRequestsPerApiClient, CHAT_CLIENT_WINDOW_MS);
+  const globalChatLimiter = createRateLimiter(chatRequestsPerHour, CHAT_GLOBAL_WINDOW_MS);
+  const ipHeader = clientIpHeader?.trim().toLowerCase() || undefined;
   app.disable("x-powered-by");
 
   if (corsOrigins.length > 0) {
@@ -200,6 +217,21 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
     response.json({ ok: true, defaultProvider, providers: providers.map((provider) => provider.id) });
   });
 
+  let lastIpHeaderWarning = 0;
+  const clientIp = (request: express.Request) => {
+    if (ipHeader) {
+      // El último valor es el que agregó el proxy de confianza; los anteriores los puede inventar el cliente.
+      const forwarded = request.get(ipHeader)?.split(",").at(-1)?.trim();
+      if (forwarded && isIP(forwarded)) return forwarded;
+      // Un aviso cada 10 minutos: si la cabecera falta siempre, todos comparten el contador del proxy.
+      if (Date.now() - lastIpHeaderWarning > 10 * 60_000) {
+        lastIpHeaderWarning = Date.now();
+        console.warn(`La cabecera ${ipHeader} no trae una IP válida; se usa la IP de la conexión, que detrás de un proxy es la del proxy.`);
+      }
+    }
+    return request.socket.remoteAddress || "unknown";
+  };
+
   const getSession = (request: express.Request) => {
     const token = cookieValue(request.headers.cookie, SESSION_COOKIE);
     if (!token) return undefined;
@@ -219,9 +251,9 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
 
   app.post("/api/auth/login", (request, response) => {
     response.setHeader("Cache-Control", "no-store");
-    const clientKey = request.ip || "unknown";
+    const clientKey = clientIp(request);
     const now = Date.now();
-    const retryAfter = loginLimiter.retryAfter(clientKey, now);
+    const retryAfter = loginLimiter.retryAfter(clientKey);
     if (retryAfter) {
       response.setHeader("Retry-After", String(retryAfter));
       response.status(429).json({ error: "Demasiados intentos. Espera unos minutos antes de volver a intentar." });
@@ -230,7 +262,7 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
 
     const password = request.body?.password;
     if (typeof password !== "string" || !passwordsMatch(password, accessPassword)) {
-      loginLimiter.fail(clientKey, now);
+      loginLimiter.record(clientKey);
       response.status(401).json({ error: "Contraseña incorrecta." });
       return;
     }
@@ -253,31 +285,36 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
     response.status(204).end();
   });
 
-  /** Acepta un token Bearer de API_TOKENS o la cookie de sesión del frontend. */
+  /**
+   * Acepta un token Bearer de API_TOKENS o la cookie de sesión del frontend.
+   * Un token válido nunca queda bloqueado por los intentos fallidos de otros que comparten IP:
+   * el límite solo frena a quien sigue probando tokens inválidos.
+   */
   const requireAuth: express.RequestHandler = (request, response, next) => {
     const token = bearerToken(request.headers.authorization);
     if (token !== undefined) {
-      const clientKey = request.ip || "unknown";
+      const client = findApiClient(token, apiTokens);
+      if (client) {
+        response.locals.client = client.name;
+        response.locals.quotaKey = `api:${client.name}`;
+        next();
+        return;
+      }
+      const clientKey = clientIp(request);
       const retryAfter = tokenLimiter.retryAfter(clientKey);
       if (retryAfter) {
         response.setHeader("Retry-After", String(retryAfter));
         response.status(429).json({ error: "Demasiados intentos con un token inválido. Espera unos minutos." });
         return;
       }
-      const client = findApiClient(token, apiTokens);
-      if (!client) {
-        tokenLimiter.fail(clientKey);
-        response.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"');
-        response.status(401).json({ error: "Token de API inválido." });
-        return;
-      }
-      tokenLimiter.reset(clientKey);
-      response.locals.client = client.name;
-      next();
+      tokenLimiter.record(clientKey);
+      response.setHeader("WWW-Authenticate", 'Bearer error="invalid_token"');
+      response.status(401).json({ error: "Token de API inválido." });
       return;
     }
     if (getSession(request)) {
       response.locals.client = "web";
+      response.locals.quotaKey = `web:${cookieValue(request.headers.cookie, SESSION_COOKIE)}`;
       next();
       return;
     }
@@ -294,8 +331,9 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
   });
 
   /** Si el modelo omitió el bloque <assistant-response>, pide solo el resumen. */
-  const missingSummary = async (messages: ChatMessage[], completedResponse: string, currentHtml: string | undefined, provider: string) => {
+  const missingSummary = async (messages: ChatMessage[], completedResponse: string, currentHtml: string | undefined, provider: string, signal: AbortSignal) => {
     if (hasValidAssistantResponse(completedResponse)) return "";
+    signal.throwIfAborted();
     const summaryMessages: ChatMessage[] = [
       ...messages.slice(-1),
       { role: "assistant", content: completedResponse },
@@ -304,7 +342,7 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
         content: "Tu respuesta anterior no incluyó un bloque <assistant-response> válido y completo con un resumen no vacío. Conserva exactamente la experiencia ya generada; no la vuelvas a generar ni la modifiques. Devuelve únicamente este formato, con un resumen breve que explique qué se creó o cambió, cómo interactuar con la experiencia y los requisitos relevantes: <assistant-response>resumen en Markdown</assistant-response>.",
       },
     ];
-    const summaryStream = await generateReply(summaryMessages, currentHtml, { provider });
+    const summaryStream = await generateReply(summaryMessages, currentHtml, { provider, signal });
     let summaryText = "";
     for await (const chunk of summaryStream) if (typeof chunk === "string") summaryText += chunk;
     const summaryBlock = extractAssistantResponse(summaryText);
@@ -330,8 +368,31 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
     const provider = typeof requestedProvider === "string" && requestedProvider ? requestedProvider : defaultProvider;
     const wantsStream = request.query.stream !== "false";
 
+    const quotaKey = String(response.locals.quotaKey);
+    const clientLimiter = quotaKey.startsWith("api:") ? apiChatLimiter : sessionChatLimiter;
+    const clientRetry = clientLimiter.retryAfter(quotaKey);
+    const globalRetry = globalChatLimiter.retryAfter("global");
+    if (clientRetry > 0 || globalRetry > 0) {
+      response.setHeader("Retry-After", String(Math.max(clientRetry, globalRetry)));
+      response.status(429).json({
+        error: globalRetry > 0
+          ? "Se alcanzó el límite de uso de la herramienta por esta hora. Inténtalo de nuevo más tarde."
+          : "Hiciste muchas solicitudes seguidas. Espera unos minutos antes de pedir otro cambio.",
+      });
+      return;
+    }
+    clientLimiter.record(quotaKey);
+    globalChatLimiter.record("global");
+
+    // Si el cliente corta la conexión (cerró la pestaña o venció su timeout), se deja de
+    // generar para no seguir gastando el modelo en una respuesta que nadie va a leer.
+    const abort = new AbortController();
+    response.on("close", () => {
+      if (!response.writableFinished) abort.abort();
+    });
+
     try {
-      const stream = await generateReply(messages, currentHtml, { provider });
+      const stream = await generateReply(messages, currentHtml, { provider, signal: abort.signal });
       const iterator = stream[Symbol.asyncIterator]();
       const first = await iterator.next();
       if (first.done || first.value === "") {
@@ -345,7 +406,7 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
           if (result.done) break;
           if (typeof result.value === "string") completedResponse += result.value;
         }
-        completedResponse += await missingSummary(messages, completedResponse, currentHtml, provider);
+        completedResponse += await missingSummary(messages, completedResponse, currentHtml, provider, abort.signal);
         const finalResponse = instrumentGeneratedResponse(completedResponse);
         response.setHeader("Cache-Control", "no-store");
         response.json({
@@ -380,7 +441,7 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
           writeChunk(result.value);
         }
 
-        const summary = await missingSummary(messages, completedResponse, currentHtml, provider);
+        const summary = await missingSummary(messages, completedResponse, currentHtml, provider, abort.signal);
         if (summary) {
           completedResponse += summary;
           response.write(streamEvent("delta", { text: summary }));
@@ -390,6 +451,10 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
         response.write(streamEvent("final", { text: instrumentedResponse, provider }));
         response.write(streamEvent("done"));
       } catch (error) {
+        if (abort.signal.aborted) {
+          console.warn(`Generación cancelada: el cliente cerró la conexión (cliente: ${response.locals.client}, proveedor: ${provider}).`);
+          return;
+        }
         console.error(`Error durante la respuesta incremental (cliente: ${response.locals.client}, proveedor: ${provider}):`, error);
         response.write(streamEvent("error", {
           message: "La generación se interrumpió. Se restauró la última versión completa.",
@@ -398,6 +463,10 @@ export function createApp({ generateReply, providers, defaultProvider, accessPas
         response.end();
       }
     } catch (error) {
+      if (abort.signal.aborted) {
+        console.warn(`Generación cancelada: el cliente cerró la conexión (cliente: ${response.locals.client}, proveedor: ${provider}).`);
+        return;
+      }
       next(error);
     }
   });

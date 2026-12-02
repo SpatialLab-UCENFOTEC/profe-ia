@@ -11,6 +11,8 @@ export type ReplyChunk = string | { phase: "patching" | "patch-fallback" };
 export interface GenerateOptions {
   /** Id del proveedor de LLM a usar; si se omite, el predeterminado. */
   provider?: string;
+  /** Se aborta cuando el cliente HTTP cierra la conexión; corta la llamada al modelo. */
+  signal?: AbortSignal;
 }
 
 export type GenerateReply = (

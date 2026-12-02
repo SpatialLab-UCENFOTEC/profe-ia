@@ -45,6 +45,26 @@ Quita o cambia la entrada en `API_TOKENS` y reinicia. El servidor solo conserva 
 | `401` | Falta el token y no hay sesión, o el token no existe. Incluye `WWW-Authenticate: Bearer`. | `{ "error": "..." }` |
 | `429` | Más de 10 tokens inválidos desde la misma IP en 15 minutos. La cabecera `Retry-After` indica los segundos de espera. | `{ "error": "..." }` |
 
+Un token válido nunca queda bloqueado por los intentos fallidos de otros: el servidor valida el token antes de mirar el contador de la IP.
+
+### Límites de uso
+
+Cada generación consume el modelo de lenguaje, que cuesta. Para que un cliente con un error (por ejemplo, un bucle que reintenta) no agote la cuota, `POST /api/chat` tiene tres límites:
+
+| Variable | Por defecto | Ventana | Qué cuenta |
+|---|---|---|---|
+| `CHAT_REQUESTS_PER_API_CLIENT` | 120 | 15 minutos | Peticiones de cada token de API. |
+| `CHAT_REQUESTS_PER_SESSION` | 30 | 15 minutos | Peticiones de cada sesión web con contraseña. |
+| `CHAT_REQUESTS_PER_HOUR` | 300 | 1 hora | Peticiones de todos los clientes juntos. |
+
+Al superar uno, la respuesta es `429` con `Retry-After` y el modelo no se llama. Son ventanas fijas (en el cambio de ventana puede entrar casi el doble en poco tiempo) y viven en memoria: se reinician con el servicio.
+
+- El límite por hora es un techo de gasto, no un reparto: con los valores por defecto un solo token puede usarlo entero (120 cada 15 minutos son hasta 480 por hora) y, mientras dure, todos los clientes y la web reciben `429`. Si hay varios clientes, ajusta `CHAT_REQUESTS_PER_API_CLIENT` para que cada uno quede por debajo del total.
+- El límite por sesión web cuenta por cookie: quien tiene la contraseña puede volver a entrar y obtener otra sesión. Lo acota el límite por hora.
+- Si el modelo omite el resumen, el servidor hace una segunda llamada para pedirlo; esa llamada no cuenta en los límites, así que el gasto real puede llegar al doble.
+
+Para contar los intentos fallidos por IP real detrás de un proxy, el servidor lee la cabecera que indique `CLIENT_IP_HEADER` y toma su **último** valor, que es el que agrega el proxy; si no es una IP válida, usa la IP de la conexión y lo avisa en el log. En Railway usa `X-Real-IP` sin configurar nada (detecta `RAILWAY_ENVIRONMENT_NAME`). Fuera de un proxy de confianza que sobrescriba esa cabecera no la definas: un cliente podría inventarla.
+
 ## Endpoints
 
 ### `GET /api/health`
@@ -125,10 +145,10 @@ Si el modelo falla antes de enviar el primer fragmento, la respuesta es un `502`
 | Código | Motivo |
 |---|---|
 | `400` | Cuerpo inválido (historial vacío, más de 30 mensajes, rol desconocido, último mensaje no es del usuario, textos demasiado largos, `currentHtml` no es texto o `provider` no existe). |
-| `401` / `429` | Ver [Autenticación](#errores-de-autenticación). |
+| `401` / `429` | Ver [Autenticación](#errores-de-autenticación) y [Límites de uso](#límites-de-uso). |
 | `502` | El modelo de lenguaje no respondió o devolvió una respuesta vacía. |
 
-Una generación puede tardar desde unos segundos hasta un par de minutos. Configura el tiempo de espera del cliente en consecuencia.
+Una generación puede tardar desde unos segundos hasta un par de minutos. Configura el tiempo de espera del cliente en consecuencia. Si el cliente cierra la conexión antes de terminar, el servidor cancela la generación y deja de consumir el modelo.
 
 ## Ejemplos
 

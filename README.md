@@ -12,6 +12,8 @@ Asistente full-stack que genera experiencias WebXR completas con un modelo de le
 - Historial mantenido durante la sesión abierta; el HTML vigente se utiliza como base para cambios posteriores.
 - Varios modelos de lenguaje conectados a la vez, detrás de una sola interfaz de adaptador (`server/src/llm/`). Se elige el modelo por petición o desde el selector de la barra superior. Incluye `claude-cli` (Claude mediante la CLI de Claude Code de la máquina) y `gemini` (API de Google AI Studio).
 - API HTTP para otros clientes con tokens Bearer ([docs/api.md](docs/api.md)).
+- Kit para integrar las experiencias en el avatar de otro agente: herramienta, cliente Node y módulo de navegador con reparación automática ([docs/integracion-agentes.md](docs/integracion-agentes.md), carpeta `integration/`).
+- Límites de uso por token, por sesión y por hora, y cancelación de la generación si el cliente se desconecta.
 - Acceso web protegido por contraseña con sesión segura en cookie `HttpOnly`.
 
 ## Requisitos
@@ -83,7 +85,7 @@ El repositorio está preparado para desplegarse como **un único servicio**: Rai
    API_TOKENS=mi-cliente:token_aleatorio_de_al_menos_32_caracteres
    ```
 
-   `API_TOKENS` es opcional. No definas `PORT`: Railway lo asigna automáticamente.
+   `API_TOKENS` es opcional. No definas `PORT`: Railway lo asigna automáticamente. Los límites de uso (`CHAT_REQUESTS_PER_*`) tienen valores por defecto razonables; ver [Límites de uso](docs/api.md#límites-de-uso).
 4. En **Settings → Networking**, genera un dominio público. Railway volverá a desplegar automáticamente con cada push a la rama conectada.
 
 ### Desde la CLI
@@ -107,7 +109,7 @@ Comprueba el despliegue en `https://TU-DOMINIO/api/health`. Debe responder con `
 - `GET /api/providers`: modelos activos con su nombre y el predeterminado (requiere autenticación).
 - `POST /api/chat`: recibe `{ "messages": [...], "currentHtml": "...", "provider": "..." }` y transmite líneas NDJSON (`delta`, `status`, `final`, `done`, `error`), o devuelve un único JSON con `?stream=false`.
 
-Otros clientes acceden con `Authorization: Bearer <token>`. La referencia completa, con ejemplos, está en [docs/api.md](docs/api.md).
+Otros clientes acceden con `Authorization: Bearer <token>`. La referencia completa, con ejemplos, está en [docs/api.md](docs/api.md). Para conectar Orbit XR a un agente con avatar (por ejemplo, el creador de profesores del AI Lab), sigue [docs/integracion-agentes.md](docs/integracion-agentes.md).
 
 El frontend conserva únicamente resúmenes en el historial enviado al modelo y adjunta por separado la última versión HTML terminada. No se utiliza base de datos ni almacenamiento persistente del navegador.
 

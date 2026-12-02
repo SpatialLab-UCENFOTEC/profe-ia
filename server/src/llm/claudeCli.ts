@@ -63,6 +63,8 @@ export function createClaudeCliProvider({ model, command = "claude", maxOutputTo
     label: `Claude ${model} (CLI local)`,
     model,
     async *streamText({ system, messages, signal }: StreamTextRequest) {
+      // Si el cliente ya se fue, no se lanza un proceso que nadie va a leer.
+      signal?.throwIfAborted();
       const child = spawn(command, [
         "-p",
         "--model", model,

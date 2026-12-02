@@ -27,6 +27,23 @@ try {
   process.exit(1);
 }
 
+// En Railway, su proxy de borde sobrescribe X-Real-IP con la IP del cliente y la cantidad de saltos no
+// es fija, así que `trust proxy` de Express no sirve ahí (respuesta del equipo de Railway en
+// station.railway.com, 2026-10; no medido en este servicio). Si la cabecera no llega, el servidor avisa en el log.
+// Ojo: otro servicio del mismo proyecto que llegue por la red privada podría mandar esa cabecera.
+const clientIpHeader = process.env.CLIENT_IP_HEADER || (process.env.RAILWAY_ENVIRONMENT_NAME ? "x-real-ip" : undefined);
+
+function positiveInteger(name: string) {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    console.error(`${name} debe ser un entero mayor que 0 (valor actual: ${raw}).`);
+    process.exit(1);
+  }
+  return value;
+}
+
 const corsOrigins = (process.env.CORS_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean);
 const clientDist = path.resolve(serverDirectory, "../../client/dist");
 const app = createApp({
@@ -37,6 +54,10 @@ const app = createApp({
   apiTokens,
   corsOrigins,
   clientDist,
+  clientIpHeader,
+  chatRequestsPerSession: positiveInteger("CHAT_REQUESTS_PER_SESSION"),
+  chatRequestsPerApiClient: positiveInteger("CHAT_REQUESTS_PER_API_CLIENT"),
+  chatRequestsPerHour: positiveInteger("CHAT_REQUESTS_PER_HOUR"),
 });
 
 app.listen(port, () => {

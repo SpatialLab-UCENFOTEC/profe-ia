@@ -156,12 +156,110 @@ describe("Acceso por token de API", () => {
     await request(app).post("/api/chat").send(body).expect(401);
   });
 
-  it("limita los intentos con tokens inválidos", async () => {
+  it("limita los intentos con tokens inválidos sin bloquear a un token válido de la misma IP", async () => {
     const app = testApp();
     for (let attempt = 0; attempt < 10; attempt += 1) {
       await request(app).post("/api/chat").set("Authorization", "Bearer malo").send(body).expect(401);
     }
-    await request(app).post("/api/chat").set("Authorization", `Bearer ${API_TOKEN}`).send(body).expect(429);
+    const blocked = await request(app).post("/api/chat").set("Authorization", "Bearer malo").send(body).expect(429);
+    assert.ok(Number(blocked.headers["retry-after"]) > 0);
+    await request(app).post("/api/chat").set("Authorization", `Bearer ${API_TOKEN}`).send(body).expect(200);
+  });
+
+  it("cuenta los intentos fallidos por la IP del header configurado", async () => {
+    const app = createApp({
+      generateReply: async () => chunks("ok"),
+      providers: PROVIDERS,
+      defaultProvider: "falso",
+      accessPassword: ACCESS_PASSWORD,
+      clientIpHeader: "X-Real-IP",
+    });
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await request(app).post("/api/auth/login").set("X-Real-IP", "10.0.0.1").send({ password: "mala" }).expect(401);
+    }
+    await request(app).post("/api/auth/login").set("X-Real-IP", "10.0.0.1").send({ password: ACCESS_PASSWORD }).expect(429);
+    await request(app).post("/api/auth/login").set("X-Real-IP", "10.0.0.2").send({ password: ACCESS_PASSWORD }).expect(200);
+  });
+
+  it("usa el último valor de la cabecera de IP y descarta valores que no son IP", async () => {
+    const app = createApp({
+      generateReply: async () => chunks("ok"),
+      providers: PROVIDERS,
+      defaultProvider: "falso",
+      accessPassword: ACCESS_PASSWORD,
+      clientIpHeader: "X-Forwarded-For",
+    });
+    // El cliente inventa el primer valor en cada intento; el proxy agrega el último, que es el real.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await request(app).post("/api/auth/login").set("X-Forwarded-For", `198.51.100.${attempt}, 10.0.0.9`).send({ password: "mala" }).expect(401);
+    }
+    await request(app).post("/api/auth/login").set("X-Forwarded-For", "203.0.113.1, 10.0.0.9").send({ password: ACCESS_PASSWORD }).expect(429);
+    // Un valor que no es IP no abre una cuenta nueva por cada texto inventado: cae a la IP de la conexión.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await request(app).post("/api/auth/login").set("X-Forwarded-For", `basura-${attempt}`).send({ password: "mala" }).expect(401);
+    }
+    await request(app).post("/api/auth/login").set("X-Forwarded-For", "otra-basura").send({ password: ACCESS_PASSWORD }).expect(429);
+  });
+
+  it("trata una cookie de sesión mal codificada como sin sesión", async () => {
+    const app = testApp();
+    await request(app).get("/api/auth/status").set("Cookie", "profeia_session=%E0%A4%A").expect(200);
+    await request(app).post("/api/chat").set("Cookie", "profeia_session=%E0%A4%A").send({ messages: [{ role: "user", content: "Hola" }] }).expect(401);
+  });
+
+  it("limita las solicitudes por token y en total sin llamar al modelo", async () => {
+    let calls = 0;
+    const app = createApp({
+      generateReply: async () => { calls += 1; return chunks("<assistant-response>ok</assistant-response>"); },
+      providers: PROVIDERS,
+      defaultProvider: "falso",
+      accessPassword: ACCESS_PASSWORD,
+      apiTokens: parseApiTokens(`a:${API_TOKEN},b:${API_TOKEN}-b`),
+      chatRequestsPerApiClient: 2,
+      chatRequestsPerHour: 3,
+    });
+    const asA = { Authorization: `Bearer ${API_TOKEN}` };
+    const asB = { Authorization: `Bearer ${API_TOKEN}-b` };
+    await request(app).post("/api/chat").set(asA).send(body).expect(200);
+    await request(app).post("/api/chat").set(asA).send(body).expect(200);
+    const perClient = await request(app).post("/api/chat").set(asA).send(body).expect(429);
+    assert.ok(Number(perClient.headers["retry-after"]) > 0);
+    await request(app).post("/api/chat").set(asB).send(body).expect(200);
+    const global = await request(app).post("/api/chat").set(asB).send(body).expect(429);
+    assert.match(global.body.error, /esta hora/);
+    assert.equal(calls, 3);
+  });
+
+  it("cancela la generación cuando el cliente corta la conexión", async () => {
+    let aborted: () => void = () => undefined;
+    const wasAborted = new Promise<void>((resolve) => { aborted = resolve; });
+    const app = testApp(async (_messages, _html, options) => {
+      options?.signal?.addEventListener("abort", () => aborted(), { once: true });
+      return (async function* () {
+        yield "inicio";
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        yield "fin";
+      })();
+    });
+    const server = app.listen(0);
+    try {
+      const { port } = server.address() as { port: number };
+      const controller = new AbortController();
+      const response = await fetch(`http://127.0.0.1:${port}/api/chat`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${API_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const reader = response.body!.getReader();
+      await reader.read();
+      controller.abort();
+      const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error("no se canceló")), 2_000));
+      await Promise.race([wasAborted, timeout]);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 
   it("devuelve JSON completo con stream=false", async () => {
