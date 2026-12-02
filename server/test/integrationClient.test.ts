@@ -71,6 +71,27 @@ describe("cliente de integración (integration/orbit-xr-client.mjs)", () => {
     });
   });
 
+  it("parte de una escena del catálogo y el primer pedido la modifica", async () => {
+    const seen: { messages: ChatMessage[]; currentHtml?: string }[] = [];
+    await withServer((messages, currentHtml) => {
+      seen.push({ messages, currentHtml });
+      return ["<assistant-response>Listo.</assistant-response>"];
+    }, async (baseUrl) => {
+      const client = createOrbitClient({ baseUrl, token: TOKEN });
+      const scenes = await client.listScenes();
+      assert.ok(scenes.some((scene: { id: string }) => scene.id === "volcan"));
+      await assert.rejects(client.getScene("no-existe"), (error: InstanceType<typeof OrbitApiError>) => error.status === 404);
+      const session = createExperienceSession(client);
+      await assert.rejects(session.startFrom({ id: "x" }), /getScene/);
+      await session.startFrom(await client.getScene("volcan"));
+      assert.match(session.html, /profeia-scene-spec/);
+      await session.request("Agrega una etiqueta al cráter");
+      assert.equal(seen.length, 1);
+      assert.match(String(seen[0].currentHtml), /profeia-scene-spec/);
+      assert.deepEqual(seen[0].messages.map((message) => message.role), ["user", "assistant", "user"]);
+    });
+  });
+
   it("informa token inválido y límite de uso con su estado", async () => {
     await withServer(() => ["<assistant-response>ok</assistant-response>"], async (baseUrl) => {
       const bad = createExperienceSession(createOrbitClient({ baseUrl, token: "x".repeat(40) }));

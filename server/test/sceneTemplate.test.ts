@@ -86,4 +86,14 @@ describe("motor de escenas WebXR", () => {
       { id: "b", shape: "box", position: [2, 1, 0], action: "spin", target: "a" },
     ] }), /no puede ser destino de spin/);
   });
+
+  it("normaliza colores hexadecimales sin #, cortos o con espacios y sigue rechazando colores inválidos", () => {
+    const withColor = (value: string) => renderScene({ ...scene, objects: [{ ...scene.objects[0], color: value }] });
+    assert.match(withColor("4682B4"), /#4682B4/);
+    assert.match(withColor(" #4682B4 "), /#4682B4/);
+    assert.match(withColor("#FA0"), /#FFAA00/);
+    assert.match(withColor("fa0"), /#ffaa00/);
+    assert.throws(() => withColor("azul"), /hexadecimal/);
+    assert.throws(() => withColor("#4682B"), /hexadecimal/);
+  });
 });

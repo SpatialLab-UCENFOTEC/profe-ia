@@ -539,6 +539,48 @@ summary:focus-visible {
   transform: translateX(100%);
 }
 
+.scene-catalog {
+  width: 100%;
+  margin-top: 26px;
+  text-align: left;
+}
+.scene-catalog h3 {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+}
+.scene-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.scene-chips button {
+  min-height: 44px;
+  padding: 10px 16px;
+  color: var(--brand-primary);
+  font-size: 14px;
+  font-weight: 600;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 999px;
+  background: transparent;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+.scene-chips button:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+.scene-chips button:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+@media (hover: hover) {
+  .scene-chips button:not(:disabled):hover {
+    border-color: var(--brand-primary);
+    background: var(--glass-strong);
+  }
+}
+
 /* Mensajes */
 .message-list {
   width: min(100%, 820px);

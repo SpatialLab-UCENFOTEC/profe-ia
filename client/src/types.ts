@@ -33,3 +33,10 @@ export interface LlmProviderInfo {
   label: string;
   model: string;
 }
+
+/** Escena lista del catálogo del servidor (GET /api/scenes). */
+export interface CatalogSceneSummary {
+  id: string;
+  title: string;
+  description: string;
+}

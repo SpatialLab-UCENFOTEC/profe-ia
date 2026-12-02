@@ -28,9 +28,12 @@ src/
 ├── previewDiagnostics.ts    # classifyPreviewDiagnostic + errorsPrompt (prompt de reparación)
 ├── codeTrace.ts             # diffLines + diagnosticLines (resaltados del código fantasma)
 ├── collapsibleHeadings.ts   # Plugin rehype: agrupa contenido bajo cada heading para colapsarlo
+├── errorMessage.ts          # Texto de error para el usuario (traduce los cortes de red del navegador)
 ├── index.css                # Estilos (clases como .chat-pane, .preview-panel, .build-overlay)
 ├── hooks/
-│   └── useAuth.ts
+│   ├── useAuth.ts
+│   ├── useProviders.ts
+│   └── useSceneCatalog.ts
 ├── dev/
 │   └── devScenarios.ts      # Escenarios locales para auditar estados de UI
 └── components/
@@ -66,6 +69,7 @@ test/                        # tsx --test: streamParser, previewDiagnostics, col
 ### Hooks
 
 - **`hooks/useAuth.ts`**: estado de sesión. Consulta `/api/auth/status` al montar, expone `login` (`/api/auth/login`) y `lock(mensaje)` para volver a la pantalla de acceso cuando el chat devuelve 401.
+- **`hooks/useSceneCatalog.ts`**: lista de escenas base (`/api/scenes`). `App.startFromScene` pide el HTML de la elegida a `/api/scenes/:id` y la carga como primera respuesta, sin llamar al modelo.
 
 ### Componentes de propósito general
 
@@ -78,7 +82,7 @@ test/                        # tsx --test: streamParser, previewDiagnostics, col
 ### Chat (`components/chat/`)
 
 - **`ChatPane.tsx`**: columna izquierda. Compone `TopBar`, el área de conversación y `Composer`. Muestra `WelcomeScreen` si no hay mensajes visibles y `MessageList` si los hay.
-- **`WelcomeScreen.tsx`**: pantalla vacía con sugerencias; cada una llama a `onSuggestion`.
+- **`WelcomeScreen.tsx`**: pantalla vacía con sugerencias (cada una llama a `onSuggestion`) y el catálogo de escenas base (`onScene`).
 - **`MessageList.tsx`**: lista de mensajes y mensaje en streaming. **Es dueño del auto-scroll** (`endRef` + efecto).
 - **`MessageItem.tsx`**: exporta `MessageItem` (mensaje con HTML desplegable, markdown y correcciones técnicas) y `StreamingMessage` (mensaje mientras llega la respuesta).
 - **`Composer.tsx`**: textarea, botón de enviar y banner de error. **Maneja Enter / Shift+Enter y el submit**; solo expone `onSend()` al padre.

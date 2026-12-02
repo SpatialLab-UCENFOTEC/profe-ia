@@ -89,6 +89,23 @@ Requiere autenticación. Lista los modelos de lenguaje activos y cuál se usa po
 }
 ```
 
+### `GET /api/scenes`
+
+Requiere autenticación. Lista las escenas base listas para partir de ellas.
+
+```json
+{
+  "scenes": [
+    { "id": "sistema-solar", "title": "Sistema solar", "description": "..." },
+    { "id": "atomo", "title": "Átomo de carbono", "description": "..." }
+  ]
+}
+```
+
+### `GET /api/scenes/:id`
+
+Requiere autenticación. Devuelve `{ "id", "title", "description", "html" }`, donde `html` es el documento completo, igual al que entrega `/api/chat`. Para modificar la escena, envíalo como `currentHtml` en el siguiente `POST /api/chat`: el modelo responde con un cambio sobre ella en vez de rehacerla. Un `id` que no existe responde `404` con las opciones válidas en `error`.
+
 ### `POST /api/chat`
 
 Genera o modifica una experiencia.

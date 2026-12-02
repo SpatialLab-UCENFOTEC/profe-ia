@@ -5,6 +5,7 @@ import path from "node:path";
 import type { ChatMessage, GenerateReply, ProviderInfo, ReplyChunk } from "./types.js";
 import { instrumentGeneratedResponse } from "./previewMonitor.js";
 import { createRateLimiter } from "./rateLimit.js";
+import { catalogSceneHtml, listCatalog } from "./sceneCatalog.js";
 
 const MAX_MESSAGES = 30;
 const MAX_MESSAGE_LENGTH = 8_000;
@@ -324,10 +325,28 @@ export function createApp({
 
   app.use("/api/chat", requireAuth);
   app.use("/api/providers", requireAuth);
+  app.use("/api/scenes", requireAuth);
 
   app.get("/api/providers", (_request, response) => {
     response.setHeader("Cache-Control", "no-store");
     response.json({ default: defaultProvider, providers });
+  });
+
+  /**
+   * Catálogo de escenas listas. Se manda como currentHtml en el primer pedido y el modelo
+   * responde con un parche: el tiempo de un cambio en vez del de crear la escena.
+   */
+  app.get("/api/scenes", (_request, response) => {
+    response.json({ scenes: listCatalog() });
+  });
+
+  app.get("/api/scenes/:id", (request, response) => {
+    const scene = catalogSceneHtml(request.params.id);
+    if (!scene) {
+      response.status(404).json({ error: `No existe la escena. Opciones: ${listCatalog().map((item) => item.id).join(", ")}.` });
+      return;
+    }
+    response.json(scene);
   });
 
   /** Si el modelo omitió el bloque <assistant-response>, pide solo el resumen. */
