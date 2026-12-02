@@ -1,5 +1,6 @@
 import express, { type ErrorRequestHandler } from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { isIP } from "node:net";
 import path from "node:path";
 import type { ChatMessage, GenerateReply, ProviderInfo, ReplyChunk } from "./types.js";
 import { instrumentGeneratedResponse } from "./previewMonitor.js";
@@ -83,7 +84,12 @@ function cookieValue(cookieHeader: string | undefined, name: string) {
   if (!cookieHeader) return undefined;
   for (const part of cookieHeader.split(";")) {
     const [key, ...value] = part.trim().split("=");
-    if (key === name) return decodeURIComponent(value.join("="));
+    if (key !== name) continue;
+    try {
+      return decodeURIComponent(value.join("="));
+    } catch {
+      return undefined;
+    }
   }
   return undefined;
 }
@@ -211,9 +217,18 @@ export function createApp({
     response.json({ ok: true, defaultProvider, providers: providers.map((provider) => provider.id) });
   });
 
+  let warnedMissingIpHeader = false;
   const clientIp = (request: express.Request) => {
-    const forwarded = ipHeader ? request.get(ipHeader)?.split(",")[0]?.trim() : undefined;
-    return forwarded || request.socket.remoteAddress || "unknown";
+    if (ipHeader) {
+      // El último valor es el que agregó el proxy de confianza; los anteriores los puede inventar el cliente.
+      const forwarded = request.get(ipHeader)?.split(",").at(-1)?.trim();
+      if (forwarded && isIP(forwarded)) return forwarded;
+      if (!warnedMissingIpHeader) {
+        warnedMissingIpHeader = true;
+        console.warn(`La cabecera ${ipHeader} no trae una IP válida; se usa la IP de la conexión, que detrás de un proxy es la del proxy.`);
+      }
+    }
+    return request.socket.remoteAddress || "unknown";
   };
 
   const getSession = (request: express.Request) => {
@@ -317,6 +332,7 @@ export function createApp({
   /** Si el modelo omitió el bloque <assistant-response>, pide solo el resumen. */
   const missingSummary = async (messages: ChatMessage[], completedResponse: string, currentHtml: string | undefined, provider: string, signal: AbortSignal) => {
     if (hasValidAssistantResponse(completedResponse)) return "";
+    signal.throwIfAborted();
     const summaryMessages: ChatMessage[] = [
       ...messages.slice(-1),
       { role: "assistant", content: completedResponse },

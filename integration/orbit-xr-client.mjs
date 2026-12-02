@@ -1,4 +1,5 @@
-// Cliente de Orbit XR para el backend de otro agente (Node 18+ o cualquier runtime con fetch).
+// Cliente de Orbit XR para el backend de otro agente (Node 20.3+ o un runtime con fetch,
+// AbortSignal.any y TextDecoderStream).
 // Sin dependencias. Guía completa: docs/integracion-agentes.md.
 //
 // Uso mínimo:
@@ -56,6 +57,10 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
   if (!baseUrl) throw new Error("Falta baseUrl.");
   if (!token) throw new Error("Falta el token de API (API_TOKENS del servidor).");
   const root = baseUrl.replace(/\/+$/, "");
+  const { protocol, hostname } = new URL(root);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+  // El token viaja en cada pedido: fuera de localhost solo por HTTPS.
+  if (protocol !== "https:" && !local) throw new Error("baseUrl debe usar https:// (el token viaja en cada pedido).");
 
   /**
    * Llama a POST /api/chat en modo streaming (los bytes fluyen durante toda la generación,
@@ -65,12 +70,21 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
    */
   async function generate({ messages, currentHtml, signal, onProgress }) {
     const timeout = AbortSignal.timeout(timeoutMs);
-    const res = await fetchImpl(`${root}/api/chat`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ messages, currentHtml: currentHtml || undefined, provider }),
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    const timedOut = (error) => {
+      if (timeout.aborted && !signal?.aborted) return new OrbitApiError(`Orbit XR no terminó en ${Math.round(timeoutMs / 1000)} s.`, 504);
+      return error;
+    };
+    let res;
+    try {
+      res = await fetchImpl(`${root}/api/chat`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ messages, currentHtml: currentHtml || undefined, provider }),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+    } catch (error) {
+      throw timedOut(error);
+    }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       const retryAfter = Number(res.headers.get("retry-after")) || undefined;
@@ -83,20 +97,31 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
     let usedProvider = provider ?? "";
     const handle = (line) => {
       if (!line.trim()) return;
-      const event = JSON.parse(line);
+      let event;
+      try {
+        event = JSON.parse(line);
+      } catch {
+        throw new OrbitApiError("Orbit XR mandó una línea inválida en el stream.", 502);
+      }
       onProgress?.(event);
       if (event.type === "final") { final = event.text; usedProvider = event.provider ?? usedProvider; }
       if (event.type === "error") throw new OrbitApiError(event.message, 502);
     };
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
-      lines.forEach(handle);
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+        lines.forEach(handle);
+      }
+      handle(buffer);
+    } catch (error) {
+      // Corta la conexión: si no, queda abierta hasta que venza el timeout.
+      await reader.cancel().catch(() => undefined);
+      throw timedOut(error);
     }
-    handle(buffer);
     if (final === undefined) throw new OrbitApiError("El stream terminó sin respuesta final.", 502);
     return {
       html: block(final, "webxr-html") ?? null,
@@ -119,6 +144,13 @@ export function createExperienceSession(client) {
   /** @type {{role: "user"|"assistant", content: string}[]} */
   let history = [];
   let html = null;
+  // Un pedido a la vez por sesión: dos en paralelo partirían del mismo historial y uno pisaría al otro.
+  let queue = Promise.resolve();
+  const enqueue = (task) => {
+    const run = queue.then(task, task);
+    queue = run.catch(() => undefined);
+    return run;
+  };
 
   async function send(content, options = {}) {
     const text = content.trim().slice(0, MAX_MESSAGE_LENGTH);
@@ -135,12 +167,19 @@ export function createExperienceSession(client) {
 
   return {
     /** Pedido del agente o del estudiante: crea o modifica la experiencia. */
-    request: (pedido, options) => send(pedido, options),
+    request: (pedido, options) => enqueue(() => send(pedido, options)),
     /**
      * Reparación automática: `errorsPrompt` es el texto `<ERRORS>...</ERRORS>` que entrega
      * `mountExperience` (orbit-xr-frame.js) cuando la experiencia falla en el navegador.
      */
-    repair: (errorsPrompt, options) => send(errorsPrompt, options),
+    repair: (errorsPrompt, options) => {
+      // Solo el texto que arma el módulo del navegador: así un estudiante no puede colar texto libre.
+      const text = typeof errorsPrompt === "string" ? errorsPrompt.trim() : "";
+      if (!/^<ERRORS>\n[\s\S]*\n<\/ERRORS>$/.test(text) || text.length > 7_600) {
+        return Promise.reject(new Error("repair solo acepta el texto <ERRORS>...</ERRORS> de mountExperience."));
+      }
+      return enqueue(() => send(text, options));
+    },
     /** Último HTML completo, listo para `mountExperience` o para descargar. */
     get html() { return html; },
     get history() { return [...history]; },

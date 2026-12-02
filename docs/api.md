@@ -59,7 +59,11 @@ Cada generación consume el modelo de lenguaje, que cuesta. Para que un cliente 
 
 Al superar uno, la respuesta es `429` con `Retry-After` y el modelo no se llama. Los contadores viven en memoria: se reinician con el servicio.
 
-Para contar los intentos fallidos por IP real detrás de un proxy, el servidor lee la cabecera que indique `CLIENT_IP_HEADER`. En Railway usa `X-Real-IP` sin configurar nada (detecta `RAILWAY_ENVIRONMENT_NAME`). Fuera de un proxy de confianza no la definas: un cliente podría inventar esa cabecera.
+- El límite por hora es un techo de gasto, no un reparto: con los valores por defecto un solo token puede usarlo entero (120 cada 15 minutos son hasta 480 por hora) y, mientras dure, todos los clientes y la web reciben `429`. Si hay varios clientes, ajusta `CHAT_REQUESTS_PER_API_CLIENT` para que cada uno quede por debajo del total.
+- El límite por sesión web cuenta por cookie: quien tiene la contraseña puede volver a entrar y obtener otra sesión. Lo acota el límite por hora.
+- Si el modelo omite el resumen, el servidor hace una segunda llamada para pedirlo; esa llamada no cuenta en los límites, así que el gasto real puede llegar al doble.
+
+Para contar los intentos fallidos por IP real detrás de un proxy, el servidor lee la cabecera que indique `CLIENT_IP_HEADER` y toma su **último** valor, que es el que agrega el proxy; si no es una IP válida, usa la IP de la conexión y lo avisa en el log. En Railway usa `X-Real-IP` sin configurar nada (detecta `RAILWAY_ENVIRONMENT_NAME`). Fuera de un proxy de confianza que sobrescriba esa cabecera no la definas: un cliente podría inventarla.
 
 ## Endpoints
 

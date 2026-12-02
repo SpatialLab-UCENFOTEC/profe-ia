@@ -181,6 +181,32 @@ describe("Acceso por token de API", () => {
     await request(app).post("/api/auth/login").set("X-Real-IP", "10.0.0.2").send({ password: ACCESS_PASSWORD }).expect(200);
   });
 
+  it("usa el último valor de la cabecera de IP y descarta valores que no son IP", async () => {
+    const app = createApp({
+      generateReply: async () => chunks("ok"),
+      providers: PROVIDERS,
+      defaultProvider: "falso",
+      accessPassword: ACCESS_PASSWORD,
+      clientIpHeader: "X-Forwarded-For",
+    });
+    // El cliente inventa el primer valor en cada intento; el proxy agrega el último, que es el real.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await request(app).post("/api/auth/login").set("X-Forwarded-For", `198.51.100.${attempt}, 10.0.0.9`).send({ password: "mala" }).expect(401);
+    }
+    await request(app).post("/api/auth/login").set("X-Forwarded-For", "203.0.113.1, 10.0.0.9").send({ password: ACCESS_PASSWORD }).expect(429);
+    // Un valor que no es IP no abre una cuenta nueva por cada texto inventado: cae a la IP de la conexión.
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await request(app).post("/api/auth/login").set("X-Forwarded-For", `basura-${attempt}`).send({ password: "mala" }).expect(401);
+    }
+    await request(app).post("/api/auth/login").set("X-Forwarded-For", "otra-basura").send({ password: ACCESS_PASSWORD }).expect(429);
+  });
+
+  it("trata una cookie de sesión mal codificada como sin sesión", async () => {
+    const app = testApp();
+    await request(app).get("/api/auth/status").set("Cookie", "profeia_session=%E0%A4%A").expect(200);
+    await request(app).post("/api/chat").set("Cookie", "profeia_session=%E0%A4%A").send({ messages: [{ role: "user", content: "Hola" }] }).expect(401);
+  });
+
   it("limita las solicitudes por token y en total sin llamar al modelo", async () => {
     let calls = 0;
     const app = createApp({

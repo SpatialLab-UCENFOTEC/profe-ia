@@ -12,7 +12,7 @@ Asistente full-stack que genera experiencias WebXR completas con un modelo de le
 - Historial mantenido durante la sesión abierta; el HTML vigente se utiliza como base para cambios posteriores.
 - Varios modelos de lenguaje conectados a la vez, detrás de una sola interfaz de adaptador (`server/src/llm/`). Se elige el modelo por petición o desde el selector de la barra superior. Incluye `claude-cli` (Claude mediante la CLI de Claude Code de la máquina) y `gemini` (API de Google AI Studio).
 - API HTTP para otros clientes con tokens Bearer ([docs/api.md](docs/api.md)).
-- Kit para integrar las experiencias en el avatar de otro agente: herramienta, cliente y módulo de navegador con reparación automática ([docs/integracion-agentes.md](docs/integracion-agentes.md), carpeta `integration/`).
+- Kit para integrar las experiencias en el avatar de otro agente: herramienta, cliente Node y módulo de navegador con reparación automática ([docs/integracion-agentes.md](docs/integracion-agentes.md), carpeta `integration/`).
 - Límites de uso por token, por sesión y por hora, y cancelación de la generación si el cliente se desconecta.
 - Acceso web protegido por contraseña con sesión segura en cookie `HttpOnly`.
 

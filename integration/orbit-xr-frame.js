@@ -118,7 +118,9 @@ export function mountExperience(container, { html, onReady, onErrors, onDiagnost
     handle(data.type, data.details);
   };
 
+  let destroyed = false;
   const load = (nextHtml) => {
+    if (destroyed) throw new Error("La vista ya fue destruida; crea otra con mountExperience.");
     if (typeof nextHtml !== "string" || !nextHtml.trim()) throw new Error("mountExperience necesita el HTML de la experiencia.");
     clearTimers();
     runId = crypto.randomUUID();
@@ -139,14 +141,15 @@ export function mountExperience(container, { html, onReady, onErrors, onDiagnost
     timers.push(setTimeout(() => { if (currentRun === runId) handle("startup-timeout", {}); }, startupTimeoutMs));
   };
 
-  window.addEventListener("message", onMessage);
   load(html);
+  window.addEventListener("message", onMessage);
 
   return {
     get iframe() { return iframe; },
     /** Carga otra versión (por ejemplo, la reparada) y reinicia la vigilancia. */
     update: load,
     destroy() {
+      destroyed = true;
       clearTimers();
       window.removeEventListener("message", onMessage);
       iframe?.remove();

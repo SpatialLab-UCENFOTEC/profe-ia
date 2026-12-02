@@ -27,8 +27,10 @@ try {
   process.exit(1);
 }
 
-// Railway sobrescribe X-Real-IP con la IP del cliente en cada request; su cantidad de saltos de
-// proxy no es fija, así que `trust proxy` de Express no sirve ahí.
+// En Railway, su proxy de borde sobrescribe X-Real-IP con la IP del cliente y la cantidad de saltos no
+// es fija, así que `trust proxy` de Express no sirve ahí (respuesta del equipo de Railway en
+// station.railway.com, 2026-10; no medido en este servicio). Si la cabecera no llega, el servidor avisa en el log.
+// Ojo: otro servicio del mismo proyecto que llegue por la red privada podría mandar esa cabecera.
 const clientIpHeader = process.env.CLIENT_IP_HEADER || (process.env.RAILWAY_ENVIRONMENT_NAME ? "x-real-ip" : undefined);
 
 function positiveInteger(name: string) {

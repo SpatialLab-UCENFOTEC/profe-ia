@@ -9,10 +9,10 @@ Orbit XR se usa como un servicio: el agente le pide una experiencia en lenguaje 
 | Pieza | Dónde corre | Para qué |
 |---|---|---|
 | API `POST /api/chat` | Servidor de Orbit XR (Railway) | Genera o modifica la experiencia. Referencia: [api.md](api.md). |
-| `integration/orbit-xr-client.mjs` | Backend del agente (Node 18+) | Herramienta para el modelo del agente, cliente de la API y sesión con historial y HTML vigente. Sin dependencias. |
-| `integration/orbit-xr-frame.js` | Navegador, página del avatar | Monta la experiencia en un iframe aislado, avisa cuando está lista y detecta errores para repararlos. Sin dependencias. |
+| `integration/orbit-xr-client.mjs` | Backend del agente (Node 20.3+) | Herramienta para el modelo del agente, cliente de la API y sesión con historial y HTML vigente. Sin dependencias. |
+| `integration/orbit-xr-frame.js` | Navegador, página del avatar (HTTPS o localhost) | Monta la experiencia en un iframe aislado, avisa cuando está lista y detecta errores para repararlos. Sin dependencias. |
 
-Los dos archivos se pueden copiar tal cual al proyecto del agente.
+Los archivos se pueden copiar tal cual al proyecto del agente (`orbit-xr-frame.js` se sirve como módulo: `<script type="module">`).
 
 ## Arquitectura
 
@@ -103,20 +103,28 @@ Una generación nueva tarda entre 10 segundos y un par de minutos; un cambio sob
 
 ## 4. Reparación automática
 
-El modelo a veces escribe JavaScript que falla en el navegador. `mountExperience` lo detecta y entrega un texto `<ERRORS>...</ERRORS>`; el backend lo manda de vuelta con `session.repair`, que usa el HTML vigente como base:
+El modelo a veces escribe JavaScript que falla en el navegador. `mountExperience` lo detecta y entrega un texto `<ERRORS>...</ERRORS>`; el backend lo manda de vuelta con `session.repair`, que usa el HTML vigente como base. `repair` solo acepta ese formato (hasta 7600 caracteres): como el texto llega desde el navegador, así un estudiante no puede colar un pedido libre por ese camino.
 
 ```js
-let attempts = 0;
+// Intentos por estudiante y por experiencia: se reinician solo con un pedido nuevo, no al reparar.
+const repairs = new Map();
+
+async function handleToolCall(studentId, { pedido }) {
+  repairs.set(studentId, 0);
+  // ... igual que en el paso 2
+}
+
 socket.on("experiencia-error", async ({ prompt }) => {
+  const studentId = socket.data.studentId;   // del login del agente, no de lo que mande el navegador
+  const attempts = repairs.get(studentId) ?? 0;
   if (attempts >= 2) return avatar.decir("No pude hacer funcionar esta experiencia. ¿Probamos con otra idea?");
-  attempts += 1;
+  repairs.set(studentId, attempts + 1);
   const fixed = await sessionFor(studentId).repair(prompt);
   sendToBrowser(studentId, { type: "experiencia", html: fixed.html });
 });
-socket.on("experiencia-lista", () => { attempts = 0; });
 ```
 
-Limita los intentos (el frontend de Orbit XR usa 2): cada reparación es otra llamada al modelo.
+Limita los intentos (el frontend de Orbit XR usa 2): cada reparación es otra llamada al modelo y gasta el mismo cupo del token. No reinicies el contador cuando la experiencia queda lista: una escena que falla cada tantos segundos entraría en un ciclo reparar, lista, reparar.
 
 Qué cuenta como error: excepciones de JavaScript, promesas rechazadas, scripts, hojas de estilo o modelos 3D que no cargan, y una experiencia que no avisa que arrancó en 12 segundos (`startupTimeoutMs`). Imágenes o audio que no cargan son solo advertencias (`onDiagnostic`).
 
@@ -129,13 +137,13 @@ await db.save(studentId, JSON.stringify(session));     // { history, html }
 sessionFor(studentId).restore(JSON.parse(await db.load(studentId)));
 ```
 
-El historial se recorta solo a los últimos 30 mensajes, que es lo que acepta la API.
+El historial se recorta solo a los últimos 30 mensajes, que es lo que acepta la API. Los pedidos sobre una misma sesión se encolan: si llegan dos a la vez, el segundo parte del resultado del primero.
 
 ## Seguridad
 
 - **El HTML lo escribe un modelo.** `mountExperience` lo monta en un iframe con `sandbox` sin `allow-same-origin`: queda en un origen opaco y no puede leer cookies, almacenamiento ni el DOM de la página del avatar. No quites esa restricción ni muestres el HTML con `innerHTML`.
 - **El token no sale del backend.** Si el agente es una página pública, cualquier token en el navegador queda expuesto.
-- **Límites de uso.** Cada token tiene un tope de peticiones (120 cada 15 minutos por defecto) y el servidor un tope global por hora. Al superarlo, la API responde `429` y el cliente lanza `OrbitApiError` con `status` y `retryAfter` (segundos). Ver [Límites de uso](api.md#límites-de-uso).
+- **Límites de uso.** El token del AI Lab tiene un tope de peticiones (120 cada 15 minutos por defecto) que comparten todos sus estudiantes, y el servidor un tope global por hora que comparten todos los clientes. Al superarlo, la API responde `429` y el cliente lanza `OrbitApiError` con `status` y `retryAfter` (segundos). Si el AI Lab necesita más, se ajustan las variables del servidor. Ver [Límites de uso](api.md#límites-de-uso).
 - **Cancelar.** Si el estudiante abandona, pasa un `AbortSignal` (`session.request(pedido, { signal })`): el servidor corta la generación y deja de consumir el modelo.
 
 ## Errores
@@ -147,7 +155,10 @@ El historial se recorta solo a los últimos 30 mensajes, que es lo que acepta la
 | Pedido vacío | `Error` antes de llamar a la API. Un pedido de más de 8000 caracteres se recorta. |
 | Cuerpo rechazado por la API | `OrbitApiError` 400 con el motivo. |
 | El modelo falla | `OrbitApiError` 502. El historial no cambia; se puede reintentar. |
-| Tarda demasiado | Se aborta a los 180 segundos (`timeoutMs` de `createOrbitClient`). |
+| Tarda demasiado | `OrbitApiError` 504 a los 180 segundos (`timeoutMs` de `createOrbitClient`). |
+| Cancelado con `signal` | El error de aborto del `AbortSignal` (`AbortError`). |
+| `baseUrl` sin HTTPS | `Error` al crear el cliente, salvo `localhost`: el token viaja en cada pedido. |
+| Experiencia de más de 250 000 caracteres | `OrbitApiError` 400 en cada pedido siguiente. Empieza una sesión nueva. |
 
 ## Lo que no cubre
 
