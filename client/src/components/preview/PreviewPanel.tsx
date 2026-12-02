@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "motion/react";
 import type { GhostDiff, PreviewMode, PreviewStatus } from "../../types";
 import { Icon } from "../Icon";
 import { BuildOverlay } from "./BuildOverlay";
+import { PREVIEW_SANDBOX } from "../../constants";
 import { exit, heavy, jumpy, popIn } from "../../motion";
 
 const toolTap = { whileHover: { y: -2, transition: jumpy }, whileTap: { scale: 0.85, transition: jumpy } } as const;
@@ -69,7 +70,7 @@ export function PreviewPanel({
       </div>
       <div className={`preview-stage ${showOverlay ? "is-building" : ""}`}>
         {html ? (
-          <iframe ref={iframeRef} key={iframeKey} title="Experiencia WebXR generada" srcDoc={html} onLoad={onLoad} sandbox="allow-scripts allow-forms allow-pointer-lock allow-downloads" allow="xr-spatial-tracking; fullscreen; accelerometer; gyroscope" />
+          <iframe ref={iframeRef} key={iframeKey} title="Experiencia WebXR generada" srcDoc={html} onLoad={onLoad} sandbox={PREVIEW_SANDBOX} allow="xr-spatial-tracking; fullscreen; accelerometer; gyroscope" />
         ) : (
           <div className="preview-placeholder" aria-hidden="true"><img src="/university-logo.png" alt="Logo de la universidad" /></div>
         )}

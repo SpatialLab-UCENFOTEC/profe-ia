@@ -39,4 +39,51 @@ describe("motor de escenas WebXR", () => {
     assert.throws(() => renderScene({ ...scene, objects: [{ id: "a", shape: "box", position: [0, 0, 0], action: "toggle-visibility", target: "missing" }] }), /no existe/);
     assert.throws(() => renderScene({ ...scene, objects: [{ id: "a", shape: "model", position: [0, 0, 0], url: "javascript:alert(1)" }] }), /HTTPS/);
   });
+
+  it("arma órbitas, lunas, brillo y luz, y las conserva para cambios posteriores", () => {
+    const solar = {
+      version: 1, title: "Sistema solar", instructions: "Mira las órbitas.",
+      objects: [
+        { id: "sol", shape: "sphere", position: [0, 2, 0], radius: 1, color: "#ffcc33", glow: "#ffaa00", light: 2, rotationPeriod: 20 },
+        { id: "tierra", shape: "sphere", position: [4, 2, 0], radius: 0.3, orbit: { center: "sol", period: 6, path: true } },
+        { id: "luna", shape: "sphere", position: [4.8, 2, 0], radius: 0.1, orbit: { center: "tierra", period: 2 } },
+        { id: "anillo", shape: "ring", position: [0, 2, -6], radius: 1.1, orbit: { center: [0, 2, 0], period: 12, tilt: [10, 0, 0] } },
+      ],
+    };
+    const html = renderScene(solar);
+    assert.match(html, /material="emissive: #ffaa00; emissiveIntensity: 1"/);
+    assert.match(html, /light="type: point; intensity: 2; color: #ffaa00/);
+    assert.match(html, /animation__orbit="property: rotation; from: 0 0 0; to: 0 360 0; dur: 6000/);
+    // La luna queda dentro del portador de la Tierra, a 0.8 de ella.
+    assert.match(html, /<a-sphere id="tierra"[^>]*><\/a-sphere><a-entity position="0 0 0"><a-entity animation__orbit="[^"]*dur: 2000[^"]*"><a-entity position="0.8 0 0"><a-sphere id="luna"/);
+    assert.match(html, /<a-ring id="anillo"[^>]*radius-outer="1.1" radius-inner="0.77"/);
+    assert.match(html, /rotation="10 0 0"/);
+    assert.equal((html.match(/id="(sol|tierra|luna|anillo)"/g) ?? []).length, 4);
+    assert.deepEqual(JSON.parse(extractSceneSpec(html) ?? "null"), solar);
+  });
+
+  it("rechaza órbitas sin centro válido, en ciclo o con periodos fuera de rango", () => {
+    const base = { version: 1, title: "t", instructions: "i" };
+    const o = (id: string, orbit: unknown) => ({ id, shape: "sphere", position: [1, 0, 0], orbit });
+    assert.throws(() => renderScene({ ...base, objects: [o("a", { center: "nadie", period: 5 })] }), /no existe/);
+    assert.throws(() => renderScene({ ...base, objects: [o("a", { center: "a", period: 5 })] }), /él mismo/);
+    assert.throws(() => renderScene({ ...base, objects: [o("a", { center: "b", period: 5 }), o("b", { center: "a", period: 5 })] }), /ciclo/);
+    assert.throws(() => renderScene({ ...base, objects: [o("a", { center: [0, 0, 0], period: 0 })] }), /0.5 y 3600/);
+    assert.throws(() => renderScene({ ...base, objects: [o("a", { center: [0, 0, 0] })] }), /period/);
+    assert.throws(() => renderScene({ ...base, objects: [{ id: "a", shape: "sphere", position: [0, 0, 0], light: 50 }] }), /0 y 10/);
+    assert.throws(() => renderScene({ ...base, objects: [{ id: "a", shape: "sphere", position: [0, 0, 0], glow: "rojo" }] }), /hexadecimal/);
+  });
+
+  it("limita las luces, el anillo interior y no deja que spin pelee con rotationPeriod", () => {
+    const base = { version: 1, title: "t", instructions: "i" };
+    const lamp = (index: number) => ({ id: `l${index}`, shape: "sphere", position: [index, 1, 0], light: 1 });
+    assert.doesNotThrow(() => renderScene({ ...base, objects: Array.from({ length: 8 }, (_, index) => lamp(index)) }));
+    assert.throws(() => renderScene({ ...base, objects: Array.from({ length: 9 }, (_, index) => lamp(index)) }), /máximo 8/);
+    assert.throws(() => renderScene({ ...base, objects: [{ id: "r", shape: "ring", position: [0, 1, 0], radius: 1, radiusInner: 1 }] }), /menor que radius/);
+    assert.throws(() => renderScene({ ...base, objects: [{ id: "a", shape: "box", position: [0, 1, 0], rotationPeriod: 5, action: "spin" }] }), /rotationPeriod/);
+    assert.throws(() => renderScene({ ...base, objects: [
+      { id: "a", shape: "box", position: [0, 1, 0], rotationPeriod: 5 },
+      { id: "b", shape: "box", position: [2, 1, 0], action: "spin", target: "a" },
+    ] }), /no puede ser destino de spin/);
+  });
 });

@@ -52,6 +52,8 @@ export function createGenerator(
     return (async function* () {
       let mode: "unknown" | "scene" | "patch" | "other" = "unknown";
       let buffered = "";
+      // Si el armado temprano falla, se espera al final de la respuesta y sigue el camino de siempre.
+      let earlyFailed = false;
       for await (const text of responseStream) {
         if (!text) continue;
         if (mode === "other") { yield text; continue; }
@@ -62,7 +64,22 @@ export function createGenerator(
           else if (head.startsWith("<webxr-patch>")) { mode = "patch"; yield { phase: "patching" as const }; }
           else if (buffered.includes(">") || buffered.length > 100) mode = "other";
         }
-        if (mode === "other") { yield buffered; buffered = ""; }
+        if (mode === "other") { yield buffered; buffered = ""; continue; }
+        // En cuanto cierra el bloque se arma el documento y sale, sin esperar el resumen que viene
+        // detrás: el cliente lo muestra mientras el modelo sigue escribiendo la explicación.
+        const close = mode === "scene" ? "</webxr-scene>" : mode === "patch" ? "</webxr-patch>" : "";
+        const closeAt = close && !earlyFailed ? buffered.indexOf(close) : -1;
+        if (closeAt !== -1) {
+          const block = buffered.slice(0, closeAt + close.length);
+          try {
+            const built = mode === "patch" ? applyPatchResponse(block, currentHtml) : compileSceneResponse(block);
+            yield built + buffered.slice(block.length);
+            buffered = "";
+            mode = "other";
+          } catch {
+            earlyFailed = true;
+          }
+        }
       }
       if (mode !== "scene" && mode !== "patch") { if (buffered) yield buffered; return; }
       const isPatch = buffered.trimStart().startsWith("<webxr-patch>");

@@ -83,9 +83,29 @@ describe("API del asistente WebXR", () => {
     assert.equal(events[0]?.type, "delta");
     assert.equal(events[1]?.type, "delta");
     assert.doesNotMatch(String(events[0]?.text) + String(events[1]?.text), /profeia-preview-monitor/);
-    assert.equal(events[2]?.type, "final");
-    assert.match(String(events[2]?.text), /profeia-preview-monitor/);
-    assert.deepEqual(events[3], { type: "done" });
+    // El documento instrumentado sale apenas se cierra, antes del resumen, y es el mismo de "final".
+    assert.equal(events[2]?.type, "preview");
+    assert.match(String(events[2]?.html), /^<!doctype html>[\s\S]*profeia-preview-monitor[\s\S]*<\/html>$/);
+    assert.equal(events[3]?.type, "final");
+    assert.match(String(events[3]?.text), /profeia-preview-monitor/);
+    assert.equal(String(events[3]?.text).match(/<webxr-html>([\s\S]*?)<\/webxr-html>/)?.[1].trim(), events[2]?.html);
+    assert.deepEqual(events[4], { type: "done" });
+  });
+
+  it("manda la vista previa una sola vez y antes de que llegue el resumen", async () => {
+    const document = "<!doctype html><html><head></head><body>XR</body></html>";
+    const app = testApp(async () => chunks(`<webxr-html>${document}</webxr-html>`, "<assistant-response>Lis", "to</assistant-response>", "<webxr-html>x</webxr-html>"));
+    const agent = await authenticatedAgent(app);
+    const response = await agent.post("/api/chat").send({ messages: [{ role: "user", content: "Crea XR" }] }).expect(200);
+    const types = eventsFrom(response.text).map((event) => event.type);
+    assert.deepEqual(types, ["delta", "preview", "delta", "delta", "delta", "final", "done"]);
+  });
+
+  it("no manda vista previa si el documento nunca se cierra", async () => {
+    const app = testApp(async () => chunks("<webxr-html><!doctype html><html>", "<assistant-response>Hola</assistant-response>"));
+    const agent = await authenticatedAgent(app);
+    const response = await agent.post("/api/chat").send({ messages: [{ role: "user", content: "Crea XR" }] }).expect(200);
+    assert.ok(!eventsFrom(response.text).some((event) => event.type === "preview"));
   });
 
   it("avisa que se está aplicando un parche sin incluirlo en la respuesta final", async () => {

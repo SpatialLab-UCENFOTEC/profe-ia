@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { LlmProvider, StreamTextRequest } from "../src/llm/types.js";
 import { createGenerator } from "../src/orchestrator.js";
+import { compileSceneResponse } from "../src/sceneTemplate.js";
 import type { ReplyChunk } from "../src/types.js";
 
 function fakeProvider(...responses: string[][]) {
@@ -49,6 +50,61 @@ describe("Orquestador independiente del proveedor", () => {
     const chunks = await collect(await createGenerator(() => provider)([{ role: "user", content: "Cubo" }]));
     assert.equal(chunks.length, 1);
     assert.match(String(chunks[0]), /<webxr-html>[\s\S]*<a-box/);
+  });
+
+  it("entrega la escena compilada apenas cierra el bloque, antes de que el modelo escriba el resumen", async () => {
+    let summaryRequested = false;
+    const provider: LlmProvider = {
+      id: "falso", label: "Falso", model: "modelo",
+      async *streamText() {
+        yield `<webxr-scene>${scene.slice(0, 20)}`;
+        yield `${scene.slice(20)}</webxr-scene>`;
+        summaryRequested = true;
+        yield "<assistant-response>Cu";
+        yield "bo</assistant-response>";
+      },
+    };
+    const stream = await createGenerator(() => provider)([{ role: "user", content: "Cubo" }]);
+    const iterator = stream[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    assert.match(String(first.value), /^<webxr-html>[\s\S]*<a-box[\s\S]*<\/webxr-html>$/);
+    assert.equal(summaryRequested, false);
+    const rest: ReplyChunk[] = [];
+    for (let next = await iterator.next(); !next.done; next = await iterator.next()) rest.push(next.value);
+    assert.equal(rest.join(""), "<assistant-response>Cubo</assistant-response>");
+  });
+
+  it("si la escena no se puede armar al cerrar, espera el final y pide HTML libre como antes", async () => {
+    const broken = JSON.stringify({ version: 1, title: "x", instructions: "y", objects: [{ id: "a", shape: "box", position: [0, 0, 0], orbit: { center: "nadie", period: 5 } }] });
+    const { provider, calls } = fakeProvider(
+      [`<webxr-scene>${broken}</webxr-scene>`, "<assistant-response>a</assistant-response>"],
+      ["<webxr-html><!doctype html><html></html></webxr-html><assistant-response>r</assistant-response>"],
+    );
+    const chunks = await collect(await createGenerator(() => provider)([{ role: "user", content: "Cubo" }]));
+    assert.equal(calls.length, 2);
+    assert.match(calls[1].messages.at(-1)?.content ?? "", /no existe/);
+    assert.match(calls[1].messages.at(-2)?.content ?? "", /<assistant-response>a<\/assistant-response>/);
+    assert.doesNotMatch(chunks.join(""), /webxr-scene/);
+  });
+
+  it("aplica el parche de escena apenas cierra el bloque, antes de que el modelo escriba el resumen", async () => {
+    let summaryRequested = false;
+    const provider: LlmProvider = {
+      id: "falso", label: "Falso", model: "modelo",
+      async *streamText() {
+        yield `<webxr-patch>{"ops":[{"op":"update","id":"a","set":{"color":"#FF0000"}}]}</webxr-patch>`;
+        summaryRequested = true;
+        yield "<assistant-response>Rojo</assistant-response>";
+      },
+    };
+    const current = compileSceneResponse(`<webxr-scene>${scene}</webxr-scene>`);
+    const currentHtml = current.slice(current.indexOf("<webxr-html>") + 12, current.indexOf("</webxr-html>"));
+    const stream = await createGenerator(() => provider)([{ role: "user", content: "Rojo" }], currentHtml);
+    const iterator = stream[Symbol.asyncIterator]();
+    assert.deepEqual((await iterator.next()).value, { phase: "patching" });
+    const built = String((await iterator.next()).value);
+    assert.match(built, /^<webxr-html>[\s\S]*#FF0000[\s\S]*<\/webxr-html>$/);
+    assert.equal(summaryRequested, false);
   });
 
   it("pide HTML libre si el parche falla y avisa con patch-fallback", async () => {

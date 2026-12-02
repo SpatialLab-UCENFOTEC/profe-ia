@@ -22,6 +22,7 @@ export interface Message {
 export type StreamEvent =
   | { type: "delta"; text: string }
   | { type: "status"; phase: "patching" | "patch-fallback" }
+  | { type: "preview"; html: string }
   | { type: "final"; text: string }
   | { type: "done" }
   | { type: "error"; message: string };

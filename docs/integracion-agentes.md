@@ -78,15 +78,18 @@ async function handleToolCall(studentId, { pedido }) {
 | `response` | Explicación en Markdown de lo que se hizo. Sirve como respuesta de la herramienta para el modelo del agente. |
 | `changed` | `false` si el pedido fue solo una pregunta y la experiencia anterior sigue igual. |
 
-Una generación nueva tarda entre 10 segundos y un par de minutos; un cambio sobre una experiencia existente suele tardar menos. Conviene que el avatar diga algo mientras tanto. Con `onProgress` se reciben los eventos del stream (`status`, `delta`) para mostrar avance.
+Una generación nueva tarda entre 10 segundos y un par de minutos; un cambio sobre una experiencia existente suele tardar menos. Conviene que el avatar diga algo mientras tanto. Con `onProgress` se reciben los eventos del stream (`status`, `delta`, `preview`) para mostrar avance. El evento `preview` trae el HTML completo de 2 a 6 s antes de que termine la respuesta (medido con Gemini): si lo mandas a la página con `view.update(event.html)`, la experiencia aparece antes. El resultado final trae ese mismo HTML; si ya lo mostraste, no vuelvas a llamar `update` con él, porque `update` siempre recarga y la escena arrancaría de nuevo. `session.request` igual devuelve el resultado final, y una reparación pedida mientras tanto espera a que termine (la sesión atiende un pedido a la vez).
 
 ## 3. Mostrar la experiencia en la página del avatar
+
+Llama a `prewarmEngine()` al abrir la clase, antes del primer pedido: descarga A-Frame en segundo plano y la primera experiencia arranca en décimas de segundo en vez de 2 a 5 s.
 
 ```html
 <div id="escena" style="width: 100%; height: 70vh"></div>
 <script type="module">
-  import { mountExperience } from "./orbit-xr-frame.js";
+  import { mountExperience, prewarmEngine } from "./orbit-xr-frame.js";
 
+  prewarmEngine();
   let view;
   socket.on("experiencia", ({ html }) => {
     const options = {

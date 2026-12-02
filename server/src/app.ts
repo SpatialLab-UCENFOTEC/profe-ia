@@ -126,7 +126,7 @@ function parseCurrentHtml(value: unknown): string | undefined | null {
   return value;
 }
 
-function streamEvent(type: "delta" | "status" | "final" | "done" | "error", payload: Record<string, unknown> = {}) {
+function streamEvent(type: "delta" | "status" | "preview" | "final" | "done" | "error", payload: Record<string, unknown> = {}) {
   return `${JSON.stringify({ type, ...payload })}\n`;
 }
 
@@ -425,6 +425,7 @@ export function createApp({
       response.flushHeaders();
 
       let completedResponse = "";
+      let previewSent = false;
       const writeChunk = (chunk: ReplyChunk) => {
         if (typeof chunk !== "string") {
           response.write(streamEvent("status", { phase: chunk.phase }));
@@ -432,6 +433,14 @@ export function createApp({
         }
         completedResponse += chunk;
         response.write(streamEvent("delta", { text: chunk }));
+        // El documento se cierra antes que el resumen: se manda apenas está completo para que el
+        // cliente lo monte mientras el modelo termina de explicar. Es el mismo HTML que trae "final".
+        if (!previewSent && completedResponse.includes("</webxr-html>")) {
+          // Se decide una sola vez: si el bloque vino vacío no se vuelve a instrumentar en cada fragmento.
+          previewSent = true;
+          const html = blockContent(instrumentGeneratedResponse(completedResponse), "webxr-html");
+          if (html) response.write(streamEvent("preview", { html }));
+        }
       };
       writeChunk(first.value);
       try {
