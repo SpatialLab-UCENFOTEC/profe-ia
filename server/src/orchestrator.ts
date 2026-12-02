@@ -44,7 +44,7 @@ export function createGenerator(
     const messages = withCurrentExperience(history, currentHtml);
     const rawFile = rawLogDir ? path.join(rawLogDir, `llm-${new Date().toISOString().replace(/[:.]/g, "-")}.txt`) : undefined;
     const stream = (conversation: ChatMessage[], phase: string): AsyncIterable<string> => {
-      const source = provider.streamText({ system: SYSTEM_INSTRUCTION, messages: conversation });
+      const source = provider.streamText({ system: SYSTEM_INSTRUCTION, messages: conversation, signal: options.signal });
       return rawFile ? recordRaw(source, phase, label, rawFile) : source;
     };
     const responseStream = stream(messages, "respuesta");

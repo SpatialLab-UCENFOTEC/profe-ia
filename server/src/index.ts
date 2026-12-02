@@ -27,6 +27,21 @@ try {
   process.exit(1);
 }
 
+// Railway sobrescribe X-Real-IP con la IP del cliente en cada request; su cantidad de saltos de
+// proxy no es fija, así que `trust proxy` de Express no sirve ahí.
+const clientIpHeader = process.env.CLIENT_IP_HEADER || (process.env.RAILWAY_ENVIRONMENT_NAME ? "x-real-ip" : undefined);
+
+function positiveInteger(name: string) {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return undefined;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < 1) {
+    console.error(`${name} debe ser un entero mayor que 0 (valor actual: ${raw}).`);
+    process.exit(1);
+  }
+  return value;
+}
+
 const corsOrigins = (process.env.CORS_ORIGINS ?? "").split(",").map((origin) => origin.trim()).filter(Boolean);
 const clientDist = path.resolve(serverDirectory, "../../client/dist");
 const app = createApp({
@@ -37,6 +52,10 @@ const app = createApp({
   apiTokens,
   corsOrigins,
   clientDist,
+  clientIpHeader,
+  chatRequestsPerSession: positiveInteger("CHAT_REQUESTS_PER_SESSION"),
+  chatRequestsPerApiClient: positiveInteger("CHAT_REQUESTS_PER_API_CLIENT"),
+  chatRequestsPerHour: positiveInteger("CHAT_REQUESTS_PER_HOUR"),
 });
 
 app.listen(port, () => {
