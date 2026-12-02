@@ -91,11 +91,14 @@ Al recibir el stream, el generador mira el comienzo de la respuesta y elige un m
 
 | La respuesta empieza con | Modo | Qué se hace |
 | --- | --- | --- |
-| `<webxr-scene>` | escena | Se acumula todo; al terminar se valida el JSON y se renderiza una plantilla A-Frame (`compileSceneResponse`). Se emite un solo bloque `<webxr-html>`. |
-| `<webxr-patch>` | parche | Se emite `status: patching`, se acumula y se aplica sobre el documento vigente (`applyPatchResponse`). |
+| `<webxr-scene>` | escena | Se acumula hasta que cierra `</webxr-scene>`; ahí se valida el JSON y se renderiza una plantilla A-Frame (`compileSceneResponse`). Se emite un solo bloque `<webxr-html>` y después el resumen en streaming. |
+| `<webxr-patch>` | parche | Se emite `status: patching`, se acumula hasta que cierra `</webxr-patch>` y se aplica sobre el documento vigente (`applyPatchResponse`). |
+
 | cualquier otra cosa (`<webxr-html>` o `<assistant-response>`) | libre | Los fragmentos se reenvían tal cual, en streaming. |
 
-**Escena compacta.** `parseSpec` es estricto: versión 1; de 1 a 100 objetos; ids únicos con patrón `^[a-zA-Z][\w-]*$`; formas `box, sphere, cylinder, cone, plane, torus, text, image, model`; vectores de tres números finitos (máximo 10 000 en valor absoluto); colores `#RRGGBB`; URLs solo `https:`; acciones `info, toggle-color, toggle-visibility, spin` con sus campos obligatorios; y destinos (`target`) que existan. El JSON queda incrustado en el HTML final como `<script type="application/json" id="profeia-scene-spec">` para que una petición posterior pueda parchearlo sin reenviar todo el documento.
+En escena y parche, el documento se arma apenas se cierra el bloque y sale antes de que el modelo escriba el resumen; si en ese momento falla, se espera el final y sigue el camino de reparación de siempre. En la ruta libre, `app.ts` manda el evento `preview` en cuanto se cierra `</webxr-html>`. El cliente monta la escena con ese evento y deja para el final de la respuesta los avisos del iframe (lista o con errores); si la escena avisa que arrancó, quita el velo de "construyendo" en ese momento para que se vea mientras llega el resumen. Así la reparación automática siempre parte de un mensaje guardado.
+
+**Escena compacta.** `parseSpec` es estricto: versión 1; de 1 a 100 objetos; ids únicos con patrón `^[a-zA-Z][\w-]*$`; formas `box, sphere, cylinder, cone, plane, torus, ring, text, image, model`; movimiento continuo con `orbit` (`center` como id de otro objeto o punto, `period` en segundos de 0.5 a 3600, `tilt` y `path` opcionales; un centro que también orbita arrastra a sus lunas, y las cadenas en ciclo se rechazan) y `rotationPeriod`; brillo propio con `glow`/`glowIntensity` y luz puntual con `light` (0 a 10); vectores de tres números finitos (máximo 10 000 en valor absoluto); colores `#RRGGBB`; URLs solo `https:`; acciones `info, toggle-color, toggle-visibility, spin` con sus campos obligatorios; y destinos (`target`) que existan. El JSON queda incrustado en el HTML final como `<script type="application/json" id="profeia-scene-spec">` para que una petición posterior pueda parchearlo sin reenviar todo el documento.
 
 **Parche sobre escena.** `{"ops": [...]}` con `add`, `update` (un valor `null` borra el campo), `remove` y `setRoot`. El resultado se vuelve a validar y renderizar.
 

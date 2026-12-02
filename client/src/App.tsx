@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig } from "motion/react";
 import { WebXrStreamParser, isCompleteHtmlDocument } from "./streamParser";
 import { classifyPreviewDiagnostic, errorsPrompt, type ClassifiedDiagnostic, type PreviewDiagnostic } from "./previewDiagnostics";
-import { MAX_CONTEXT_MESSAGES, MAX_REPAIR_ATTEMPTS, PREVIEW_STARTUP_TIMEOUT_MS } from "./constants";
+import { AFRAME_URL, MAX_CONTEXT_MESSAGES, MAX_REPAIR_ATTEMPTS, PREVIEW_SANDBOX, PREVIEW_STARTUP_TIMEOUT_MS } from "./constants";
 import type { DevScenario } from "./dev/devScenarios";
 import { diagnosticLines } from "./codeTrace";
 import type { GhostDiff, Message, PreviewMode, PreviewStatus, StreamEvent } from "./types";
@@ -37,6 +37,9 @@ export default function App() {
   const awaitingFinalLoadRef = useRef(false);
   const previewTimeoutRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const repairTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Los timers (reparación) llaman a la versión de sendMessage del último render, no a la que vio el
+  // diagnóstico: los avisos diferidos se reenvían antes de que React pinte el mensaje final.
+  const sendMessageRef = useRef<(...args: Parameters<typeof sendMessage>) => Promise<void>>(async () => undefined);
   const repairAttemptRef = useRef(0);
   const diagnosticSignaturesRef = useRef(new Set<string>());
   const fatalDiagnosticsRef = useRef<ClassifiedDiagnostic[]>([]);
@@ -45,6 +48,27 @@ export default function App() {
   const originalMessageIdRef = useRef<string | undefined>(undefined);
   const correctionResponsesRef = useRef<string[]>([]);
   const handleDiagnosticRef = useRef<(diagnostic: PreviewDiagnostic) => void>(() => undefined);
+  // La escena se monta con el evento "preview", antes de que termine la respuesta. Lo que informe
+  // el iframe mientras tanto (lista o con errores) se guarda y se procesa al cerrar el stream,
+  // cuando ya existe el mensaje del modelo y se puede pedir una reparación.
+  const streamOpenRef = useRef(false);
+  const deferredDiagnosticsRef = useRef<PreviewDiagnostic[]>([]);
+
+  // Precarga A-Frame mientras el usuario escribe: la primera escena lo encuentra en caché y
+  // arranca en décimas de segundo en vez de 2 a 5 s. Medido en Chromium (OPA-1065).
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    const frame = document.createElement("iframe");
+    frame.setAttribute("sandbox", PREVIEW_SANDBOX);
+    frame.setAttribute("aria-hidden", "true");
+    frame.tabIndex = -1;
+    frame.style.display = "none";
+    frame.srcdoc = `<script src="${AFRAME_URL}"></script>`;
+    const remove = () => frame.remove();
+    frame.addEventListener("load", remove, { once: true });
+    document.body.appendChild(frame);
+    return remove;
+  }, [authState]);
 
   useEffect(() => () => {
     if (previewTimeoutRef.current) clearTimeout(previewTimeoutRef.current);
@@ -117,6 +141,10 @@ export default function App() {
         }
       }
       if (event.type === "delta") updateParsedContent(event.text);
+      if (event.type === "preview" && !committedHtml && isCompleteHtmlDocument(event.html)) {
+        streamOpenRef.current = true;
+        commitCompletedHtml(event.html);
+      }
       if (event.type === "final") {
         const finalParser = new WebXrStreamParser();
         finalParser.push(event.text);
@@ -173,6 +201,16 @@ export default function App() {
         setMessages([...nextMessages, { id: crypto.randomUUID(), role: "assistant", content: result.response, html: result.html }]);
       }
     } catch (streamError) {
+      if (committedHtml && !finalizedResult) {
+        // La escena anticipada nunca se confirmó: se vuelve a la última versión completa.
+        committedHtml = "";
+        deferredDiagnosticsRef.current = [];
+        if (previewTimeoutRef.current) clearTimeout(previewTimeoutRef.current);
+        currentCandidateRef.current = lastCompletedHtml;
+        setGhostDiff(null);
+        setPreviewStatus(lastCompletedHtml ? "ready" : "idle");
+        setIframeKey((key) => key + 1);
+      }
       if (!committedHtml) {
         awaitingFinalLoadRef.current = false;
         setIsPreviewBuilding(false);
@@ -234,13 +272,34 @@ export default function App() {
     } finally {
       setIsLoading(false);
       isLoadingRef.current = false;
+      streamOpenRef.current = false;
+      const deferred = deferredDiagnosticsRef.current;
+      deferredDiagnosticsRef.current = [];
+      for (const diagnostic of deferred) handleDiagnosticRef.current(diagnostic);
       requestAnimationFrame(() => textareaRef.current?.focus());
     }
   };
 
+  sendMessageRef.current = sendMessage;
+
   handleDiagnosticRef.current = (diagnostic: PreviewDiagnostic) => {
     const classified = classifyPreviewDiagnostic(diagnostic);
     if (classified.severity === "ignored") return;
+    if (streamOpenRef.current) {
+      // La escena ya arrancó: el corte por demora no corre mientras se espera el final, y se quita el
+      // velo de "construyendo" para que se vea mientras llega el resumen. Guardarla como versión lista
+      // y cerrar el mensaje espera al final de la respuesta.
+      if (classified.severity === "ready") {
+        if (previewTimeoutRef.current) clearTimeout(previewTimeoutRef.current);
+        setIsPreviewBuilding(false);
+        setStreamingHtml(null);
+      }
+      // Un error que se repite en cada cuadro se guarda una vez, igual que hace la firma al reenviarlo.
+      if (!deferredDiagnosticsRef.current.some(item => classifyPreviewDiagnostic(item).signature === classified.signature)) {
+        deferredDiagnosticsRef.current.push(diagnostic);
+      }
+      return;
+    }
     if (diagnosticSignaturesRef.current.has(classified.signature)) return;
     diagnosticSignaturesRef.current.add(classified.signature);
     setPreviewDiagnostics(previous => [...previous, classified]);
@@ -286,7 +345,7 @@ export default function App() {
       repairTimerRef.current = undefined;
       repairAttemptRef.current += 1;
       const prompt = errorsPrompt(fatalDiagnosticsRef.current);
-      void sendMessage(prompt, {
+      void sendMessageRef.current(prompt, {
         internal: true,
         currentHtml: currentCandidateRef.current,
         isRepair: true,

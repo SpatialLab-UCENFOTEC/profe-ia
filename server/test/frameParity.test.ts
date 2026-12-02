@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { MAX_REPAIR_ATTEMPTS, PREVIEW_STARTUP_TIMEOUT_MS } from "../../client/src/constants.js";
+import { AFRAME_URL as CLIENT_AFRAME_URL, MAX_REPAIR_ATTEMPTS, PREVIEW_SANDBOX, PREVIEW_STARTUP_TIMEOUT_MS } from "../../client/src/constants.js";
+import { AFRAME_URL } from "../src/sceneTemplate.js";
 import { classifyPreviewDiagnostic, errorsPrompt as clientErrorsPrompt, type PreviewDiagnosticType } from "../../client/src/previewDiagnostics.js";
 import { PREVIEW_MONITOR_SCRIPT, PREVIEW_RUN_ID_PLACEHOLDER } from "../src/previewMonitor.js";
 // @ts-expect-error módulo JavaScript de navegador sin tipos, pensado para clientes externos.
@@ -59,7 +60,8 @@ describe("paridad del módulo del kit con el frontend web", () => {
   });
 
   it("usa el mismo sandbox, permisos, canal y tiempos que el frontend", () => {
-    const panelSandbox = panelSource.match(/sandbox="([^"]+)"/)?.[1];
+    assert.match(panelSource, /sandbox=\{PREVIEW_SANDBOX\}/);
+    const panelSandbox = PREVIEW_SANDBOX;
     const panelAllow = panelSource.match(/allow="([^"]+)"/)?.[1];
     assert.ok(panelSandbox && panelAllow);
     assert.ok(frameSource.includes(`const SANDBOX = "${panelSandbox}";`));
@@ -75,5 +77,10 @@ describe("paridad del módulo del kit con el frontend web", () => {
     assert.match(frameSource, /setTimeout\(report, 700\)/);
     assert.match(appSource, /\}, 700\);/);
     assert.match(guide, new RegExp(`frontend de Orbit XR usa ${MAX_REPAIR_ATTEMPTS}\\)`));
+  });
+
+  it("precarga la misma versión de A-Frame que usa la plantilla del servidor", () => {
+    assert.equal(CLIENT_AFRAME_URL, AFRAME_URL);
+    assert.ok(frameSource.includes(`const AFRAME_URL = "${AFRAME_URL}";`));
   });
 });

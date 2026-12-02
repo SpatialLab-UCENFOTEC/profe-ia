@@ -4,9 +4,15 @@ const SCENE_OPEN = "<webxr-scene>";
 const SCENE_CLOSE = "</webxr-scene>";
 const SPEC_ID = "profeia-scene-spec";
 const MAX_OBJECTS = 100;
+/** Cada luz puntual suma uniforms al shader; con muchas, three.js no compila y la escena queda en negro. */
+const MAX_LIGHTS = 8;
+/** Versión de A-Frame de la plantilla. El prompt pide la misma en HTML libre y el cliente la precarga. */
+export const AFRAME_VERSION = "1.8.0";
+export const AFRAME_URL = `https://aframe.io/releases/${AFRAME_VERSION}/aframe.min.js`;
+const SHAPES = ["box", "sphere", "cylinder", "cone", "plane", "torus", "ring", "text", "image", "model"] as const;
 
 type Vec3 = [number, number, number];
-type Shape = "box" | "sphere" | "cylinder" | "cone" | "plane" | "torus" | "text" | "image" | "model";
+type Shape = typeof SHAPES[number];
 type Action = "info" | "toggle-color" | "toggle-visibility" | "spin";
 
 interface SceneObject {
@@ -25,6 +31,26 @@ interface SceneObject {
   target?: string;
   info?: string;
   spinSpeed?: number;
+  radiusInner?: number;
+  /** Color que emite la superficie (sol, estrellas, objetos encendidos). */
+  glow?: string;
+  glowIntensity?: number;
+  /** Intensidad de una luz puntual que sale del objeto e ilumina a los demás. */
+  light?: number;
+  /** Segundos que tarda en girar sobre su eje vertical, de forma continua. */
+  rotationPeriod?: number;
+  orbit?: Orbit;
+}
+
+/**
+ * Órbita continua alrededor de un punto o de otro objeto (que también puede orbitar: lunas).
+ * La posición del objeto marca su punto de partida; la distancia al centro es el radio.
+ */
+interface Orbit {
+  center: Vec3 | string;
+  period: number;
+  tilt?: Vec3;
+  path?: boolean;
 }
 
 interface SceneSpec {
@@ -68,6 +94,28 @@ function number(value: unknown, label: string): number | undefined {
   return value;
 }
 
+function period(value: unknown, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0.5 || value > 3600) throw new Error(`${label} debe estar entre 0.5 y 3600 segundos.`);
+  return value;
+}
+
+function intensity(value: unknown, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 10) throw new Error(`${label} debe estar entre 0 y 10.`);
+  return value;
+}
+
+function orbit(value: unknown, id: string): Orbit | undefined {
+  if (value === undefined) return undefined;
+  const raw = record(value);
+  const center = typeof raw.center === "string" ? string(raw.center, `${id}.orbit.center`, 64) : vector(raw.center, `${id}.orbit.center`);
+  const seconds = period(raw.period, `${id}.orbit.period`);
+  if (seconds === undefined) throw new Error(`${id}.orbit necesita period.`);
+  if (raw.path !== undefined && typeof raw.path !== "boolean") throw new Error(`${id}.orbit.path debe ser true o false.`);
+  return { center, period: seconds, tilt: optionalVector(raw.tilt, `${id}.orbit.tilt`), path: raw.path as boolean | undefined };
+}
+
 function color(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
   const result = string(value, label, 7);
@@ -99,7 +147,7 @@ function parseSpec(value: unknown): SceneSpec {
     if (!/^[a-zA-Z][\w-]*$/.test(id) || ids.has(id)) throw new Error(`ID inválido o repetido: ${id}`);
     ids.add(id);
     const shape = item.shape;
-    if (!["box", "sphere", "cylinder", "cone", "plane", "torus", "text", "image", "model"].includes(String(shape))) {
+    if (!(SHAPES as readonly string[]).includes(String(shape))) {
       throw new Error(`Forma no admitida: ${String(shape)}`);
     }
     const action = item.action;
@@ -122,16 +170,40 @@ function parseSpec(value: unknown): SceneSpec {
       target: optionalString(item.target, `${id}.target`, 64),
       info: optionalString(item.info, `${id}.info`, 1000),
       spinSpeed: number(item.spinSpeed, `${id}.spinSpeed`),
+      radiusInner: number(item.radiusInner, `${id}.radiusInner`),
+      glow: color(item.glow, `${id}.glow`),
+      glowIntensity: intensity(item.glowIntensity, `${id}.glowIntensity`),
+      light: intensity(item.light, `${id}.light`),
+      rotationPeriod: period(item.rotationPeriod, `${id}.rotationPeriod`),
+      orbit: orbit(item.orbit, id),
     };
     if ((object.shape === "image" || object.shape === "model") && !object.url) throw new Error(`${id} necesita una URL.`);
     if (object.shape === "text" && !object.text) throw new Error(`${id} necesita texto.`);
     if (object.action === "info" && !object.info) throw new Error(`${id} necesita información.`);
     if (object.action === "toggle-color" && !object.colorAlt) throw new Error(`${id} necesita colorAlt.`);
+    if (object.radiusInner !== undefined && object.radiusInner >= (object.radius ?? 0.5)) throw new Error(`${id}.radiusInner debe ser menor que radius.`);
     return object;
   });
   for (const object of objects) {
     if (object.target && !ids.has(object.target)) throw new Error(`El destino ${object.target} no existe.`);
     if (object.action === "toggle-visibility" && (!object.target || object.target === object.id)) throw new Error(`${object.id} necesita un target distinto de sí mismo.`);
+    const center = object.orbit?.center;
+    if (typeof center === "string" && (!ids.has(center) || center === object.id)) throw new Error(`${object.id} orbita alrededor de ${center}, que no existe o es él mismo.`);
+  }
+  const byId = new Map(objects.map(object => [object.id, object]));
+  if (objects.filter(object => object.light).length > MAX_LIGHTS) throw new Error(`Como máximo ${MAX_LIGHTS} objetos pueden tener light.`);
+  for (const object of objects) {
+    // spin y rotationPeriod animan la misma rotación: juntos, la escena salta al tocar.
+    const spun = object.action === "spin" ? byId.get(object.target ?? object.id) : undefined;
+    if (spun?.rotationPeriod) throw new Error(`${spun.id} ya gira con rotationPeriod; no puede ser destino de spin.`);
+  }
+  for (const object of objects) {
+    // Una cadena de órbitas (luna -> planeta -> sol) no puede cerrarse sobre sí misma.
+    const seen = new Set<string>();
+    for (let current: SceneObject | undefined = object; typeof current?.orbit?.center === "string"; current = byId.get(current.orbit.center)) {
+      if (seen.has(current.id)) throw new Error(`Las órbitas de ${object.id} forman un ciclo.`);
+      seen.add(current.id);
+    }
   }
   return {
     version: 1,
@@ -153,21 +225,68 @@ function attr(name: string, value: string | number | undefined): string {
   return value === undefined ? "" : ` ${name}="${escapeHtml(String(value))}"`;
 }
 
-function renderObject(object: SceneObject): string {
-  const common = `${attr("id", object.id)}${attr("position", vec(object.position))}${attr("rotation", object.rotation && vec(object.rotation))}${attr("scale", object.scale && vec(object.scale))}${attr("color", object.color)}${attr("class", object.action ? "interactive" : undefined)}`;
+function sub(a: Vec3, b: Vec3): Vec3 { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+function round(value: number): number { return Math.round(value * 1000) / 1000; }
+
+function renderShape(object: SceneObject, position: Vec3): string {
+  const material = object.glow
+    ? attr("material", `emissive: ${object.glow}; emissiveIntensity: ${object.glowIntensity ?? 1}`)
+    : "";
+  const selfSpin = object.rotationPeriod
+    ? attr("animation__rotation", `property: rotation; from: ${vec(object.rotation ?? [0, 0, 0])}; to: ${vec(sub(object.rotation ?? [0, 0, 0], [0, -360, 0]))}; dur: ${Math.round(object.rotationPeriod * 1000)}; loop: true; easing: linear`)
+    : "";
+  const common = `${attr("id", object.id)}${attr("position", vec(position))}${attr("rotation", object.rotation && vec(object.rotation))}${attr("scale", object.scale && vec(object.scale))}${attr("color", object.color)}${material}${selfSpin}${attr("class", object.action ? "interactive" : undefined)}`;
+  const light = object.light
+    ? `<a-entity${attr("light", `type: point; intensity: ${object.light}; color: ${object.glow ?? object.color ?? "#FFFFFF"}; distance: 0; decay: 0`)}></a-entity>`
+    : "";
   const size = object.size ?? [1, 1, 1];
   const radius = object.radius ?? 0.5;
   switch (object.shape) {
-    case "box": return `<a-box${common}${attr("width", size[0])}${attr("height", size[1])}${attr("depth", size[2])}></a-box>`;
-    case "sphere": return `<a-sphere${common}${attr("radius", radius)}></a-sphere>`;
-    case "cylinder": return `<a-cylinder${common}${attr("radius", radius)}${attr("height", size[1])}></a-cylinder>`;
-    case "cone": return `<a-cone${common}${attr("radius-bottom", radius)}${attr("radius-top", 0)}${attr("height", size[1])}></a-cone>`;
-    case "plane": return `<a-plane${common}${attr("width", size[0])}${attr("height", size[1])}></a-plane>`;
-    case "torus": return `<a-torus${common}${attr("radius", radius)}></a-torus>`;
+    case "box": return `<a-box${common}${attr("width", size[0])}${attr("height", size[1])}${attr("depth", size[2])}>${light}</a-box>`;
+    case "sphere": return `<a-sphere${common}${attr("radius", radius)}>${light}</a-sphere>`;
+    case "cylinder": return `<a-cylinder${common}${attr("radius", radius)}${attr("height", size[1])}>${light}</a-cylinder>`;
+    case "cone": return `<a-cone${common}${attr("radius-bottom", radius)}${attr("radius-top", 0)}${attr("height", size[1])}>${light}</a-cone>`;
+    case "plane": return `<a-plane${common}${attr("width", size[0])}${attr("height", size[1])}>${light}</a-plane>`;
+    case "torus": return `<a-torus${common}${attr("radius", radius)}>${light}</a-torus>`;
+    case "ring": return `<a-ring${common}${attr("radius-outer", radius)}${attr("radius-inner", object.radiusInner ?? round(radius * 0.7))}${attr("side", "double")}>${light}</a-ring>`;
     case "text": return `<a-text${common}${attr("value", object.text)}${attr("align", "center")}${attr("width", size[0] * 4)}></a-text>`;
     case "image": return `<a-image${common}${attr("src", object.url)}${attr("width", size[0])}${attr("height", size[1])}></a-image>`;
-    case "model": return `<a-entity${common}${attr("gltf-model", object.url)}></a-entity>`;
+    case "model": return `<a-entity${common}${attr("gltf-model", object.url)}>${light}</a-entity>`;
   }
+}
+
+/**
+ * Un objeto que orbita queda dentro de: pivote fijo en el centro (con la inclinación), un
+ * giro continuo y un portador en el radio. Las lunas se montan en el portador de su planeta.
+ */
+function renderOrbiting(object: SceneObject, center: Vec3, anchor: Vec3, children: Map<string, SceneObject[]>): string {
+  const orbitSpec = object.orbit as Orbit;
+  const offset = sub(object.position, anchor).map(round) as Vec3;
+  const distance = round(Math.hypot(offset[0], offset[2]));
+  const path = orbitSpec.path && distance > 0
+    ? `<a-ring${attr("position", `0 ${round(offset[1])} 0`)}${attr("rotation", "-90 0 0")}${attr("radius-inner", round(Math.max(0, distance - 0.015)))}${attr("radius-outer", round(distance + 0.015))}${attr("segments-theta", 128)}${attr("material", "color: #FFFFFF; opacity: 0.25; transparent: true; side: double; shader: flat")}></a-ring>`
+    : "";
+  const moons = (children.get(object.id) ?? []).map(child => renderOrbiting(child, [0, 0, 0], object.position, children)).join("");
+  return `<a-entity${attr("position", vec(center))}${attr("rotation", orbitSpec.tilt && vec(orbitSpec.tilt))}>${path}<a-entity${attr("animation__orbit", `property: rotation; from: 0 0 0; to: 0 360 0; dur: ${Math.round(orbitSpec.period * 1000)}; loop: true; easing: linear`)}><a-entity${attr("position", vec(offset))}>${renderShape(object, [0, 0, 0])}${moons}</a-entity></a-entity></a-entity>`;
+}
+
+function renderObjects(objects: SceneObject[]): string {
+  const byId = new Map(objects.map(object => [object.id, object]));
+  const children = new Map<string, SceneObject[]>();
+  const roots: string[] = [];
+  for (const object of objects) {
+    const center = object.orbit?.center;
+    const parent = typeof center === "string" ? byId.get(center) : undefined;
+    if (parent?.orbit) children.set(parent.id, [...(children.get(parent.id) ?? []), object]);
+  }
+  for (const object of objects) {
+    const center = object.orbit?.center;
+    if (!object.orbit) { roots.push(renderShape(object, object.position)); continue; }
+    if (typeof center !== "string") { roots.push(renderOrbiting(object, center as Vec3, center as Vec3, children)); continue; }
+    const parent = byId.get(center) as SceneObject;
+    if (!parent.orbit) roots.push(renderOrbiting(object, parent.position, parent.position, children));
+  }
+  return roots.join("\n");
 }
 
 export function renderScene(value: unknown): string {
@@ -176,14 +295,14 @@ export function renderScene(value: unknown): string {
   const camera = spec.camera ?? [0, 1.6, 0];
   return `<!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(spec.title)}</title>
-<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+<script src="${AFRAME_URL}"></script>
 <style>html,body{margin:0;width:100%;height:100%;font-family:system-ui,sans-serif;background:#101827;color:white}a-scene{width:100%;height:100%}.hud{position:fixed;z-index:10;top:16px;left:16px;max-width:min(360px,calc(100vw - 32px));padding:16px 18px;border:1px solid #ffffff55;border-radius:16px;background:#071222cc;backdrop-filter:blur(12px);box-shadow:0 8px 28px #0006}.hud h1{font-size:1.1rem;margin:0 0 8px}.hud p{font-size:.9rem;line-height:1.45;margin:0}.hint{opacity:.8;margin-top:10px!important}.message{position:fixed;z-index:11;bottom:24px;left:50%;transform:translateX(-50%);max-width:min(560px,calc(100vw - 32px));padding:12px 16px;border-radius:12px;background:#071222ec;display:none;text-align:center}.message.visible{display:block}.fallback{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;background:#101827;z-index:20}.fallback[hidden]{display:none}@media(max-width:600px){.hud{top:8px;left:8px;padding:10px 12px;max-width:calc(100vw - 16px)}.hud h1{font-size:.95rem}.hud p{font-size:.8rem}}</style></head>
 <body><div class="hud"><h1>${escapeHtml(spec.title)}</h1><p>${escapeHtml(spec.instructions)}</p><p class="hint">Explora con el ratón o el tacto. Usa el botón VR de la escena si tienes un dispositivo compatible.</p></div><div id="message" class="message" role="status" aria-live="polite"></div><div id="fallback" class="fallback" hidden>No se pudo iniciar el motor 3D. Comprueba la conexión y recarga la página.</div>
 <a-scene background="color: ${spec.sky ?? "#101827"}" renderer="antialias: true" vr-mode-ui="enabled: true" embedded>
 <a-entity id="rig" position="${vec(camera)}"><a-camera position="0 0 0" look-controls wasd-controls><a-cursor raycaster="objects: .interactive" fuse="false" color="#FFFFFF"></a-cursor></a-camera><a-entity laser-controls="hand: left" raycaster="objects: .interactive"></a-entity><a-entity laser-controls="hand: right" raycaster="objects: .interactive"></a-entity></a-entity>
 <a-plane position="0 -0.02 0" rotation="-90 0 0" width="200" height="200" color="${spec.floor ?? "#253748"}"></a-plane>
 <a-entity light="type: ambient; intensity: 0.75"></a-entity><a-entity light="type: directional; intensity: 0.8" position="-1 4 2"></a-entity>
-${spec.objects.map(renderObject).join("\n")}</a-scene>
+${renderObjects(spec.objects)}</a-scene>
 <script type="application/json" id="${SPEC_ID}">${specJson}</script>
 <script>(()=>{const spec=JSON.parse(document.getElementById("${SPEC_ID}").textContent);const message=document.getElementById("message");let timer;for(const item of spec.objects){if(!item.action)continue;const el=document.getElementById(item.id);el.addEventListener("click",()=>{const target=document.getElementById(item.target||item.id);if(item.action==="info"){message.textContent=item.info;message.classList.add("visible");clearTimeout(timer);timer=setTimeout(()=>message.classList.remove("visible"),6000)}else if(item.action==="toggle-color"){if(!target.dataset.originalColor)target.dataset.originalColor=target.getAttribute("color")||"#FFFFFF";target.setAttribute("color",target.getAttribute("color")===item.colorAlt?target.dataset.originalColor:item.colorAlt)}else if(item.action==="toggle-visibility"){target.setAttribute("visible",!target.getAttribute("visible"))}else if(item.action==="spin"){const active=target.dataset.spinning!=="true";target.dataset.spinning=String(active);if(active)target.setAttribute("animation__spin",{property:"rotation",to:"0 360 0",dur:Math.max(500,10000/(item.spinSpeed||1)),loop:true,easing:"linear"});else target.removeAttribute("animation__spin")}})}addEventListener("load",()=>{if(!window.AFRAME)document.getElementById("fallback").hidden=false})})();</script>
 </body></html>`;

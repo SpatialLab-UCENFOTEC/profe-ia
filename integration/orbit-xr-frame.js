@@ -8,6 +8,7 @@
 //     onErrors: ({ prompt }) => backend.reparar(prompt),   // -> session.repair(prompt)
 //   });
 //   view.update(nuevoHtml); view.destroy();
+//   prewarmEngine();   // al abrir la clase: la primera escena arranca sin esperar la descarga
 //
 // Seguridad: el HTML lo escribe un modelo de lenguaje. Corre en un iframe con `sandbox`
 // sin `allow-same-origin`, así queda en un origen opaco y no puede leer cookies, storage ni
@@ -18,6 +19,29 @@ const RUN_ID_PLACEHOLDER = "__PROFEIA_PREVIEW_RUN_ID__";
 const IGNORED_RUNTIME = [/ResizeObserver loop/i, /AbortError/i, /The operation was aborted/i];
 const SANDBOX = "allow-scripts allow-forms allow-pointer-lock allow-downloads";
 const PERMISSIONS = "xr-spatial-tracking; fullscreen; accelerometer; gyroscope";
+// Misma versión que la plantilla del servidor y que el prompt pide en HTML libre.
+const AFRAME_URL = "https://aframe.io/releases/1.8.0/aframe.min.js";
+
+/**
+ * Descarga A-Frame en segundo plano (por ejemplo, al abrir la clase o mientras el agente
+ * habla) para que la primera experiencia arranque en décimas de segundo en vez de 2 a 5 s.
+ * Usa un iframe oculto con el mismo sandbox que mountExperience, así cae en la misma caché.
+ * Solo descarga una vez por página; no hace nada fuera del navegador ni antes de que exista <body>.
+ * Medido en Chromium; en Safari y Firefox la caché de un iframe sandbox puede no compartirse.
+ */
+let prewarmed = false;
+export function prewarmEngine() {
+  if (prewarmed || typeof document === "undefined" || !document.body) return;
+  prewarmed = true;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", SANDBOX);
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  frame.style.display = "none";
+  frame.srcdoc = `<script src="${AFRAME_URL}"></script>`;
+  frame.addEventListener("load", () => frame.remove(), { once: true });
+  document.body.appendChild(frame);
+}
 
 function text(details, key) {
   const value = details?.[key];

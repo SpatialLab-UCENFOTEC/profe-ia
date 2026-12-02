@@ -134,6 +134,7 @@ El HTML incluye un pequeño script (`profeia-preview-monitor`) que informa error
 |---|---|---|
 | `delta` | `text` | Fragmento de texto del modelo, en orden. Sirve para mostrar el progreso. |
 | `status` | `phase` | `"patching"`: el modelo está escribiendo un parche sobre `currentHtml`. `"patch-fallback"`: el parche no se pudo aplicar y se está generando el documento completo. |
+| `preview` | `html` | El documento completo e instrumentado, apenas está listo y antes de que el modelo termine el resumen (medido con Gemini: de 2 a 6 s antes que `final`). Llega como mucho una vez y es el mismo HTML que trae `final`. Sirve para montar la experiencia antes; si después llega `error`, descártalo y vuelve a la versión anterior. |
 | `final` | `text`, `provider` | Respuesta definitiva con `<webxr-html>` (ya con escena compilada o parche aplicado) y `<assistant-response>`. **Usa este texto, no la concatenación de los `delta`.** |
 | `done` | — | Fin correcto del stream. |
 | `error` | `message` | La generación falló después de empezar el stream. Descarta lo recibido. |
