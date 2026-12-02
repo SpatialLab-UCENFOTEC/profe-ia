@@ -96,4 +96,29 @@ describe("motor de escenas WebXR", () => {
     assert.throws(() => withColor("azul"), /hexadecimal/);
     assert.throws(() => withColor("#4682B"), /hexadecimal/);
   });
+
+  it("arma la trivia sin inyección y valida preguntas, opciones y respuesta", () => {
+    const quiz = [
+      { question: "¿Cuál es la estrella? </script><script>alert(1)</script>", options: ["La Luna", "El Sol"], answer: 1, explanation: "<b>El Sol</b>" },
+      { question: "¿Cuántas lunas tiene la Tierra?", options: ["Una", "Dos", "Tres", "Ninguna"], answer: 0 },
+    ];
+    const html = renderScene({ ...scene, quiz });
+    assert.match(html, /id="quiz-toggle"/);
+    assert.doesNotMatch(html, /<script>alert\(1\)<\/script>/);
+    assert.doesNotMatch(html, /<b>El Sol<\/b>/);
+    assert.match(html, /\\u003c\/script>\\u003cscript>alert\(1\)/);
+    const runtime = /<script>\s*([\s\S]*?)<\/script>\s*<\/body>/i.exec(html)?.[1];
+    assert.ok(runtime);
+    assert.doesNotThrow(() => new Script(runtime));
+    assert.deepEqual(JSON.parse(extractSceneSpec(html) ?? "null").quiz, quiz);
+    assert.doesNotMatch(renderScene(scene), /quiz-toggle/);
+    const bad = (value: unknown) => () => renderScene({ ...scene, quiz: value });
+    assert.throws(bad([]), /entre 1 y 10/);
+    assert.throws(bad([{ question: "¿?", options: ["a"], answer: 0 }]), /entre 2 y 4/);
+    assert.throws(bad([{ question: "¿?", options: ["a", "b"], answer: 2 }]), /índice/);
+    assert.throws(bad([{ question: "¿?", options: ["a", "b"], answer: 0.5 }]), /índice/);
+    assert.throws(bad([{ question: "", options: ["a", "b"], answer: 0 }]), /question/);
+    assert.throws(bad([{ question: "¿?", options: ["Una", " una "], answer: 0 }]), /repetir/);
+    assert.throws(bad(Array.from({ length: 11 }, () => ({ question: "¿?", options: ["a", "b"], answer: 0 }))), /entre 1 y 10/);
+  });
 });

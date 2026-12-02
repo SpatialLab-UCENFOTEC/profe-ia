@@ -131,19 +131,22 @@ Limita los intentos (el frontend de Orbit XR usa 2): cada reparación es otra ll
 
 Qué cuenta como error: excepciones de JavaScript, promesas rechazadas, scripts, hojas de estilo o modelos 3D que no cargan, y una experiencia que no avisa que arrancó en 12 segundos (`startupTimeoutMs`). Imágenes o audio que no cargan son solo advertencias (`onDiagnostic`).
 
-## 5. Partir de una escena lista
+## 5. La escena base
 
-Crear una escena desde cero tarda bastante más que cambiar una existente. El servidor trae un catálogo de escenas base (sistema solar, átomo, célula, volcán y molécula de agua): si la clase calza con una, arranca desde ella y el primer pedido del estudiante ya es un cambio.
+Toda experiencia parte de una escena base genérica: la interfaz (título e instrucciones), una trivia de opción múltiple y un cubo de ejemplo. Si el primer pedido llega sin escena, el servidor la usa como punto de partida y el modelo la adapta al tema: cambia el cubo por los objetos de la clase y escribe el título, las instrucciones y 3 preguntas de trivia. Si el pedido necesita algo que la escena no cubre (un juego, físicas, audio), el modelo la descarta y escribe la experiencia completa.
+
+No hace falta hacer nada para usarla. Si quieres mostrarla al instante, antes de que el profesor diga el tema:
 
 ```js
-const escenas = await orbit.listScenes();               // [{ id, title, description }]
 const session = sessionFor(studentId);
-await session.startFrom(await orbit.getScene("sistema-solar"));
+await session.startFrom(await orbit.getScene("base"));
 mountExperience(contenedor, session.html);               // se ve al instante, sin llamar al modelo
-await session.request("Agrega a Urano con sus anillos y que Marte gire al tocarlo");
+await session.request("Un sistema solar con los planetas interiores y una trivia de órbitas");
 ```
 
-`startFrom` reemplaza lo que hubiera en la sesión. No gasta cupo del token: el catálogo no llama al modelo.
+`startFrom` reemplaza lo que hubiera en la sesión y no gasta cupo del token. `listScenes()` devuelve las escenas de partida disponibles; hoy solo `base`.
+
+La trivia se ve en pantalla (navegador, tableta o teléfono). Dentro de un visor XR la capa HTML no se muestra.
 
 ## 6. Guardar y restaurar una sesión
 

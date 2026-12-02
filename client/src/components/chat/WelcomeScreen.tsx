@@ -30,7 +30,7 @@ export function WelcomeScreen({
       </motion.div>
       {scenes.length > 0 && (
         <motion.section className="scene-catalog" variants={riseIn} aria-labelledby="scene-catalog-title">
-          <h3 id="scene-catalog-title">O empieza con una escena lista y pide lo que quieras agregar</h3>
+          <h3 id="scene-catalog-title">Cada experiencia parte de una escena base con interfaz, trivia y un cubo de ejemplo. Puedes verla antes de pedir el tema.</h3>
           <div className="scene-chips">
             {scenes.map((scene) => (
               // La descripción va fuera del botón: así el nombre accesible es solo el título.

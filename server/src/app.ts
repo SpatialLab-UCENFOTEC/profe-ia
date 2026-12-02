@@ -5,7 +5,7 @@ import path from "node:path";
 import type { ChatMessage, GenerateReply, ProviderInfo, ReplyChunk } from "./types.js";
 import { instrumentGeneratedResponse } from "./previewMonitor.js";
 import { createRateLimiter } from "./rateLimit.js";
-import { catalogSceneHtml, listCatalog } from "./sceneCatalog.js";
+import { baseSceneHtml, catalogSceneHtml, listCatalog } from "./sceneCatalog.js";
 
 const MAX_MESSAGES = 30;
 const MAX_MESSAGE_LENGTH = 8_000;
@@ -333,8 +333,8 @@ export function createApp({
   });
 
   /**
-   * Catálogo de escenas listas. Se manda como currentHtml en el primer pedido y el modelo
-   * responde con un parche: el tiempo de un cambio en vez del de crear la escena.
+   * Escenas de partida (hoy, solo la base genérica). Sirven para mostrar la escena antes del primer
+   * pedido; si el pedido llega sin currentHtml, el servidor ya parte de la base.
    */
   app.get("/api/scenes", (_request, response) => {
     response.json({ scenes: listCatalog() });
@@ -370,13 +370,17 @@ export function createApp({
 
   app.post("/api/chat", async (request, response, next) => {
     const messages = parseMessages(request.body?.messages);
-    const currentHtml = parseCurrentHtml(request.body?.currentHtml);
-    if (!messages || currentHtml === null) {
+    const requestHtml = parseCurrentHtml(request.body?.currentHtml);
+    if (!messages || requestHtml === null) {
       response.status(400).json({
         error: `Se requiere un historial de 1 a ${MAX_MESSAGES} mensajes válidos, debe terminar con un mensaje del usuario y el HTML actual no puede superar ${MAX_HTML_LENGTH} caracteres.`,
       });
       return;
     }
+
+    // Sin experiencia vigente se parte de la escena base genérica (interfaz, trivia y un cubo): el modelo
+    // la adapta al tema con un parche en vez de escribir la interfaz desde cero.
+    const currentHtml = requestHtml ?? baseSceneHtml();
 
     const requestedProvider = request.body?.provider;
     if (requestedProvider !== undefined && requestedProvider !== null && requestedProvider !== "" &&

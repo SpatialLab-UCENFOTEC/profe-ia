@@ -71,7 +71,7 @@ describe("cliente de integración (integration/orbit-xr-client.mjs)", () => {
     });
   });
 
-  it("parte de una escena del catálogo y el primer pedido la modifica", async () => {
+  it("parte de la escena base y el primer pedido la modifica", async () => {
     const seen: { messages: ChatMessage[]; currentHtml?: string }[] = [];
     await withServer((messages, currentHtml) => {
       seen.push({ messages, currentHtml });
@@ -79,13 +79,13 @@ describe("cliente de integración (integration/orbit-xr-client.mjs)", () => {
     }, async (baseUrl) => {
       const client = createOrbitClient({ baseUrl, token: TOKEN });
       const scenes = await client.listScenes();
-      assert.ok(scenes.some((scene: { id: string }) => scene.id === "volcan"));
+      assert.deepEqual(scenes.map((scene: { id: string }) => scene.id), ["base"]);
       await assert.rejects(client.getScene("no-existe"), (error: InstanceType<typeof OrbitApiError>) => error.status === 404);
       const session = createExperienceSession(client);
       await assert.rejects(session.startFrom({ id: "x" }), /getScene/);
-      await session.startFrom(await client.getScene("volcan"));
+      await session.startFrom(await client.getScene("base"));
       assert.match(session.html, /profeia-scene-spec/);
-      await session.request("Agrega una etiqueta al cráter");
+      await session.request("Un volcán con su cráter");
       assert.equal(seen.length, 1);
       assert.match(String(seen[0].currentHtml), /profeia-scene-spec/);
       assert.deepEqual(seen[0].messages.map((message) => message.role), ["user", "assistant", "user"]);

@@ -138,7 +138,7 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
     };
   }
 
-  /** GET autenticado que devuelve JSON (catálogo de escenas). */
+  /** GET autenticado que devuelve JSON (escena base). */
   async function getJson(path, signal) {
     const timeout = AbortSignal.timeout(timeoutMs);
     const res = await fetchImpl(`${root}${path}`, {
@@ -152,8 +152,9 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
   }
 
   /**
-   * Escenas base listas (sistema solar, átomo, célula...). Partir de una hace que el primer pedido
-   * sea un cambio sobre ella y no una escena desde cero, que tarda bastante más.
+   * Escenas de partida. Hoy hay una: "base", genérica, con interfaz, trivia y un cubo de ejemplo.
+   * No hace falta pedirla para generar: si el primer pedido va sin escena, el servidor ya parte de
+   * ella. Sirve para mostrarla al instante, antes de que el profesor diga el tema.
    * @returns {Promise<{ id: string, title: string, description: string }[]>}
    */
   async function listScenes({ signal } = {}) {
@@ -162,7 +163,7 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
   }
 
   /**
-   * HTML completo de una escena del catálogo, listo para `mountExperience` o `session.startFrom`.
+   * HTML completo de la escena base, listo para `mountExperience` o `session.startFrom`.
    * @returns {Promise<{ id: string, title: string, description: string, html: string }>}
    */
   async function getScene(id, { signal } = {}) {
@@ -224,14 +225,14 @@ export function createExperienceSession(client) {
     get html() { return html; },
     get history() { return [...history]; },
     /**
-     * Arranca la sesión desde una escena del catálogo (`client.getScene(id)`), sin llamar al modelo.
+     * Arranca la sesión desde la escena base (`client.getScene("base")`), sin llamar al modelo.
      * Reemplaza lo que hubiera: el siguiente `request` modifica esa escena.
      */
     startFrom: (scene) => enqueue(() => {
       if (!scene || typeof scene.html !== "string" || !scene.html.trim()) throw new Error("startFrom necesita la escena de client.getScene(id).");
       const title = String(scene.title || scene.id || "escena");
       history = [
-        { role: "user", content: `Quiero empezar con la escena lista "${title}".` },
+        { role: "user", content: `Quiero empezar con la escena "${title}".` },
         { role: "assistant", content: `Cargué la escena ${title}. ${scene.description ?? ""}`.trim().slice(0, MAX_MESSAGE_LENGTH) },
       ];
       html = scene.html;
