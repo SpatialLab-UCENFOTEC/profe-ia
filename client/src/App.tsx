@@ -5,9 +5,11 @@ import { classifyPreviewDiagnostic, errorsPrompt, type ClassifiedDiagnostic, typ
 import { AFRAME_URL, MAX_CONTEXT_MESSAGES, MAX_REPAIR_ATTEMPTS, PREVIEW_SANDBOX, PREVIEW_STARTUP_TIMEOUT_MS } from "./constants";
 import type { DevScenario } from "./dev/devScenarios";
 import { diagnosticLines } from "./codeTrace";
-import type { GhostDiff, Message, PreviewMode, PreviewStatus, StreamEvent } from "./types";
+import type { CatalogSceneSummary, GhostDiff, Message, PreviewMode, PreviewStatus, StreamEvent } from "./types";
 import { useAuth } from "./hooks/useAuth";
 import { useProviders } from "./hooks/useProviders";
+import { useSceneCatalog } from "./hooks/useSceneCatalog";
+import { errorMessage } from "./errorMessage";
 import { AccessScreen } from "./components/AccessScreen";
 import { DevAuditPanel } from "./components/DevAuditPanel";
 import { ChatPane } from "./components/chat/ChatPane";
@@ -16,6 +18,7 @@ import { PreviewPanel } from "./components/preview/PreviewPanel";
 export default function App() {
   const { authState, password, setPassword, authError, isAuthenticating, login, lock } = useAuth();
   const { providers, selected: selectedProvider, select: selectProvider } = useProviders(authState === "authenticated");
+  const catalogScenes = useSceneCatalog(authState === "authenticated");
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -267,7 +270,7 @@ export default function App() {
       }
       await processStream(response, nextMessages, options.isRepair);
     } catch (caughtError) {
-      setError(caughtError instanceof Error ? caughtError.message : "Ocurrió un error inesperado.");
+      setError(errorMessage(caughtError, "Ocurrió un error inesperado."));
       if (options.isRepair) setPreviewStatus("repair-failed");
     } finally {
       setIsLoading(false);
@@ -281,6 +284,66 @@ export default function App() {
   };
 
   sendMessageRef.current = sendMessage;
+
+  /**
+   * Arranca la conversación con una escena del catálogo, sin llamar al modelo. El siguiente pedido
+   * la manda como versión vigente y el modelo responde con un parche: el tiempo de un cambio.
+   */
+  const startFromScene = async (scene: CatalogSceneSummary) => {
+    if (isLoadingRef.current || messages.length > 0) return;
+    setIsLoading(true);
+    isLoadingRef.current = true;
+    setError(null);
+    try {
+      const response = await fetch(`/api/scenes/${encodeURIComponent(scene.id)}`);
+      const data = await response.json().catch(() => ({})) as { html?: string; title?: string; description?: string; error?: string };
+      if (!response.ok) {
+        if (response.status === 401) lock(data.error || "Tu sesión venció. Ingresa la contraseña nuevamente.");
+        throw new Error(data.error || "No se pudo cargar la escena.");
+      }
+      const html = data.html?.trim() ?? "";
+      if (!isCompleteHtmlDocument(html)) throw new Error("La escena llegó incompleta. Inténtalo de nuevo.");
+      const title = data.title || scene.title;
+      const assistantMessage: Message = {
+        id: crypto.randomUUID(),
+        role: "assistant",
+        content: `Cargué la escena **${title}**. ${data.description || scene.description}\n\nPídeme lo que quieras agregar o cambiar: etiquetas, más interactividad, colores u objetos nuevos.`,
+        html,
+      };
+      setMessages([{ id: crypto.randomUUID(), role: "user", content: `Quiero empezar con la escena lista "${title}".` }, assistantMessage]);
+      pendingMessageIdRef.current = assistantMessage.id;
+      originalMessageIdRef.current = undefined;
+      currentCandidateRef.current = html;
+      // Base del siguiente pedido desde ya: si el usuario escribe antes de que el iframe avise "lista",
+      // el pedido igual sale como cambio sobre la escena y no como una escena desde cero.
+      setLastCompletedHtml(html);
+      repairAttemptRef.current = 0;
+      correctionResponsesRef.current = [];
+      diagnosticSignaturesRef.current.clear();
+      fatalDiagnosticsRef.current = [];
+      setPreviewDiagnostics([]);
+      setGhostDiff(null);
+      setStreamingHtml(null);
+      setStreamingSummary("");
+      setPreviewStatus("checking");
+      setIsPreviewBuilding(true);
+      setPreviewMode("split");
+      setPreviewRunId(crypto.randomUUID());
+      awaitingFinalLoadRef.current = true;
+      setCurrentHtml(html);
+      setIframeKey((key) => key + 1);
+      if (previewTimeoutRef.current) clearTimeout(previewTimeoutRef.current);
+      previewTimeoutRef.current = setTimeout(() => {
+        handleDiagnosticRef.current({ type: "startup-timeout", details: {} });
+      }, PREVIEW_STARTUP_TIMEOUT_MS);
+    } catch (caughtError) {
+      setError(errorMessage(caughtError, "No se pudo cargar la escena."));
+    } finally {
+      setIsLoading(false);
+      isLoadingRef.current = false;
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    }
+  };
 
   handleDiagnosticRef.current = (diagnostic: PreviewDiagnostic) => {
     const classified = classifyPreviewDiagnostic(diagnostic);
@@ -484,6 +547,8 @@ export default function App() {
         onSend={(content) => void sendMessage(content)}
         onDismissError={() => setError(null)}
         providerPicker={{ providers, selected: selectedProvider, disabled: isLoading, onSelect: selectProvider }}
+        scenes={catalogScenes}
+        onScene={(scene) => void startFromScene(scene)}
       />
       <AnimatePresence>
       {isPreviewVisible && <PreviewPanel

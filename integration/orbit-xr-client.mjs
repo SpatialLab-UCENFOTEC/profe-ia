@@ -138,7 +138,39 @@ export function createOrbitClient({ baseUrl, token, provider, timeoutMs = 180_00
     };
   }
 
-  return { generate };
+  /** GET autenticado que devuelve JSON (catálogo de escenas). */
+  async function getJson(path, signal) {
+    const timeout = AbortSignal.timeout(timeoutMs);
+    const res = await fetchImpl(`${root}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+    });
+    const data = await res.json().catch(() => undefined);
+    if (res.ok && (data === null || typeof data !== "object")) throw new OrbitApiError("Orbit XR mandó una respuesta inválida.", 502);
+    if (!res.ok) throw new OrbitApiError(data?.error || `Orbit XR respondió ${res.status}.`, res.status, Number(res.headers.get("retry-after")) || undefined);
+    return data;
+  }
+
+  /**
+   * Escenas base listas (sistema solar, átomo, célula...). Partir de una hace que el primer pedido
+   * sea un cambio sobre ella y no una escena desde cero, que tarda bastante más.
+   * @returns {Promise<{ id: string, title: string, description: string }[]>}
+   */
+  async function listScenes({ signal } = {}) {
+    const data = await getJson("/api/scenes", signal);
+    return Array.isArray(data.scenes) ? data.scenes : [];
+  }
+
+  /**
+   * HTML completo de una escena del catálogo, listo para `mountExperience` o `session.startFrom`.
+   * @returns {Promise<{ id: string, title: string, description: string, html: string }>}
+   */
+  async function getScene(id, { signal } = {}) {
+    if (typeof id !== "string" || !id.trim()) throw new Error("Falta el id de la escena.");
+    return getJson(`/api/scenes/${encodeURIComponent(id.trim())}`, signal);
+  }
+
+  return { generate, listScenes, getScene };
 }
 
 /**
@@ -191,6 +223,20 @@ export function createExperienceSession(client) {
     /** Último HTML completo, listo para `mountExperience` o para descargar. */
     get html() { return html; },
     get history() { return [...history]; },
+    /**
+     * Arranca la sesión desde una escena del catálogo (`client.getScene(id)`), sin llamar al modelo.
+     * Reemplaza lo que hubiera: el siguiente `request` modifica esa escena.
+     */
+    startFrom: (scene) => enqueue(() => {
+      if (!scene || typeof scene.html !== "string" || !scene.html.trim()) throw new Error("startFrom necesita la escena de client.getScene(id).");
+      const title = String(scene.title || scene.id || "escena");
+      history = [
+        { role: "user", content: `Quiero empezar con la escena lista "${title}".` },
+        { role: "assistant", content: `Cargué la escena ${title}. ${scene.description ?? ""}`.trim().slice(0, MAX_MESSAGE_LENGTH) },
+      ];
+      html = scene.html;
+      return { html, history: [...history] };
+    }),
     /** Restaura una sesión guardada (por ejemplo, desde la base de datos del agente). */
     restore(state) { history = [...(state.history ?? [])]; html = state.html ?? null; },
     toJSON() { return { history, html }; },

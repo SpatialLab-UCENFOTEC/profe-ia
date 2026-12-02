@@ -131,7 +131,21 @@ Limita los intentos (el frontend de Orbit XR usa 2): cada reparación es otra ll
 
 Qué cuenta como error: excepciones de JavaScript, promesas rechazadas, scripts, hojas de estilo o modelos 3D que no cargan, y una experiencia que no avisa que arrancó en 12 segundos (`startupTimeoutMs`). Imágenes o audio que no cargan son solo advertencias (`onDiagnostic`).
 
-## 5. Guardar y restaurar una sesión
+## 5. Partir de una escena lista
+
+Crear una escena desde cero tarda bastante más que cambiar una existente. El servidor trae un catálogo de escenas base (sistema solar, átomo, célula, volcán y molécula de agua): si la clase calza con una, arranca desde ella y el primer pedido del estudiante ya es un cambio.
+
+```js
+const escenas = await orbit.listScenes();               // [{ id, title, description }]
+const session = sessionFor(studentId);
+await session.startFrom(await orbit.getScene("sistema-solar"));
+mountExperience(contenedor, session.html);               // se ve al instante, sin llamar al modelo
+await session.request("Agrega a Urano con sus anillos y que Marte gire al tocarlo");
+```
+
+`startFrom` reemplaza lo que hubiera en la sesión. No gasta cupo del token: el catálogo no llama al modelo.
+
+## 6. Guardar y restaurar una sesión
 
 La sesión vive en memoria del backend del agente. Para sobrevivir a un reinicio o retomar una clase:
 

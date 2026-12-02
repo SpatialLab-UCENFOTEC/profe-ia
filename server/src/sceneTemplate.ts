@@ -118,7 +118,12 @@ function orbit(value: unknown, id: string): Orbit | undefined {
 
 function color(value: unknown, label: string): string | undefined {
   if (value === undefined) return undefined;
-  const result = string(value, label, 7);
+  // El modelo a veces omite el "#", usa la forma corta (#FA0) o deja espacios: se normaliza a #RRGGBB
+  // en vez de tirar el parche y rehacer toda la escena desde cero.
+  const raw = typeof value === "string" ? value.trim() : value;
+  const result = string(raw, label, 7).replace(/^#?/, "#");
+  const short = /^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/.exec(result);
+  if (short) return `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}`;
   if (!/^#[0-9a-fA-F]{6}$/.test(result)) throw new Error(`${label} debe ser hexadecimal (#RRGGBB).`);
   return result;
 }

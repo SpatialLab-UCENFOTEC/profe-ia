@@ -333,6 +333,30 @@ describe("Acceso por token de API", () => {
   });
 });
 
+describe("Catálogo de escenas base", () => {
+  it("exige sesión o token y lista las escenas", async () => {
+    const app = testApp();
+    await request(app).get("/api/scenes").expect(401);
+    await request(app).get("/api/scenes/sistema-solar").expect(401);
+    const agent = await authenticatedAgent(app);
+    const list = await agent.get("/api/scenes").expect(200);
+    const ids = (list.body.scenes as { id: string }[]).map((scene) => scene.id);
+    assert.ok(ids.includes("sistema-solar"));
+    const byToken = await request(app).get("/api/scenes").set("Authorization", `Bearer ${API_TOKEN}`).expect(200);
+    assert.deepEqual(byToken.body, list.body);
+  });
+
+  it("entrega el HTML de una escena y 404 si no existe", async () => {
+    const app = testApp();
+    const scene = await request(app).get("/api/scenes/atomo").set("Authorization", `Bearer ${API_TOKEN}`).expect(200);
+    assert.equal(scene.body.id, "atomo");
+    assert.match(scene.body.html, /profeia-scene-spec/);
+    assert.match(scene.body.html, /profeia-preview-monitor/);
+    const missing = await request(app).get("/api/scenes/constructor").set("Authorization", `Bearer ${API_TOKEN}`).expect(404);
+    assert.match(missing.body.error, /sistema-solar/);
+  });
+});
+
 describe("Varios proveedores de LLM", () => {
   const body = { messages: [{ role: "user", content: "Hola" }] };
 

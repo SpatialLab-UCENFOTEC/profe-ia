@@ -1,5 +1,6 @@
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import type { AuthState } from "../types";
+import { errorMessage } from "../errorMessage";
 
 export function useAuth() {
   const [authState, setAuthState] = useState<AuthState>("checking");
@@ -39,7 +40,7 @@ export function useAuth() {
       setPassword("");
       setAuthState("authenticated");
     } catch (caughtError) {
-      setAuthError(caughtError instanceof Error ? caughtError.message : "Ocurrió un error inesperado.");
+      setAuthError(errorMessage(caughtError, "Ocurrió un error inesperado."));
     } finally {
       setIsAuthenticating(false);
     }

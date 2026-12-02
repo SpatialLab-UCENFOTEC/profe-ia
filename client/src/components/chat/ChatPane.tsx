@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 import { AnimatePresence } from "motion/react";
-import type { Message } from "../../types";
+import type { CatalogSceneSummary, Message } from "../../types";
 import { TopBar, type ProviderPickerProps } from "../TopBar";
 import { Composer } from "./Composer";
 import { MessageList } from "./MessageList";
@@ -21,6 +21,8 @@ export function ChatPane({
   onSend,
   onDismissError,
   providerPicker,
+  scenes,
+  onScene,
 }: {
   messages: Message[];
   isLoading: boolean;
@@ -36,6 +38,8 @@ export function ChatPane({
   onSend: (content: string) => void;
   onDismissError: () => void;
   providerPicker: ProviderPickerProps;
+  scenes: CatalogSceneSummary[];
+  onScene: (scene: CatalogSceneSummary) => void;
 }) {
   return (
     <section className={`chat-pane ${isPreviewVisible ? "with-preview" : ""}`}>
@@ -43,7 +47,7 @@ export function ChatPane({
       <div className="conversation">
         <AnimatePresence mode="wait">
           {messages.length === 0 ? (
-            <WelcomeScreen key="welcome" onSuggestion={onSend} />
+            <WelcomeScreen key="welcome" onSuggestion={onSend} scenes={scenes} onScene={onScene} disabled={isLoading} />
           ) : (
             <MessageList key="messages" messages={messages} isLoading={isLoading} streamingHtml={streamingHtml} streamingSummary={streamingSummary} />
           )}
