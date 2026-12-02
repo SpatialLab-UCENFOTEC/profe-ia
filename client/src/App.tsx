@@ -47,6 +47,8 @@ export default function App() {
   const diagnosticSignaturesRef = useRef(new Set<string>());
   const fatalDiagnosticsRef = useRef<ClassifiedDiagnostic[]>([]);
   const currentCandidateRef = useRef("");
+  // Versión que el iframe ya avisó como lista, antes de los 900 ms de espera por errores tardíos.
+  const readyCandidateRef = useRef("");
   const pendingMessageIdRef = useRef<string | undefined>(undefined);
   const originalMessageIdRef = useRef<string | undefined>(undefined);
   const correctionResponsesRef = useRef<string[]>([]);
@@ -252,6 +254,14 @@ export default function App() {
     setGhostDiff(null);
     setIsLoading(true);
     isLoadingRef.current = true;
+    // Si el pedido sale mientras la experiencia recién hecha todavía carga o espera los 900 ms tras
+    // avisar "lista", se manda esa versión: sin esto el servidor la cambiaría por la escena base.
+    // Una versión que aún no avisó "lista" solo se usa si no hay ninguna completa anterior.
+    const noFatal = fatalDiagnosticsRef.current.length === 0;
+    const readyBaseHtml = noFatal && readyCandidateRef.current && readyCandidateRef.current === currentCandidateRef.current
+      ? readyCandidateRef.current
+      : "";
+    const loadingBaseHtml = noFatal ? currentCandidateRef.current : "";
 
     try {
       const response = await fetch("/api/chat", {
@@ -259,7 +269,7 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           messages: nextMessages.slice(-MAX_CONTEXT_MESSAGES).map(({ role, content: messageContent }) => ({ role, content: messageContent })),
-          currentHtml: options.currentHtml || lastCompletedHtml || undefined,
+          currentHtml: options.currentHtml || readyBaseHtml || lastCompletedHtml || loadingBaseHtml || undefined,
           provider: selectedProvider,
         }),
       });
@@ -286,7 +296,7 @@ export default function App() {
   sendMessageRef.current = sendMessage;
 
   /**
-   * Arranca la conversación con una escena del catálogo, sin llamar al modelo. El siguiente pedido
+   * Arranca la conversación con la escena base del servidor, sin llamar al modelo. El siguiente pedido
    * la manda como versión vigente y el modelo responde con un parche: el tiempo de un cambio.
    */
   const startFromScene = async (scene: CatalogSceneSummary) => {
@@ -307,10 +317,10 @@ export default function App() {
       const assistantMessage: Message = {
         id: crypto.randomUUID(),
         role: "assistant",
-        content: `Cargué la escena **${title}**. ${data.description || scene.description}\n\nPídeme lo que quieras agregar o cambiar: etiquetas, más interactividad, colores u objetos nuevos.`,
+        content: `Cargué la **${title}**. ${data.description || scene.description}\n\nDime el tema de la clase y la adapto: cambio el cubo por lo que haga falta y armo la trivia.`,
         html,
       };
-      setMessages([{ id: crypto.randomUUID(), role: "user", content: `Quiero empezar con la escena lista "${title}".` }, assistantMessage]);
+      setMessages([{ id: crypto.randomUUID(), role: "user", content: `Quiero ver la ${title.toLowerCase()}.` }, assistantMessage]);
       pendingMessageIdRef.current = assistantMessage.id;
       originalMessageIdRef.current = undefined;
       currentCandidateRef.current = html;
@@ -370,6 +380,7 @@ export default function App() {
     if (classified.severity === "ready") {
       if (previewTimeoutRef.current) clearTimeout(previewTimeoutRef.current);
       const candidateAtReady = currentCandidateRef.current;
+      readyCandidateRef.current = candidateAtReady;
       setTimeout(() => {
         if (currentCandidateRef.current !== candidateAtReady) return;
         if (fatalDiagnosticsRef.current.length > 0) return;

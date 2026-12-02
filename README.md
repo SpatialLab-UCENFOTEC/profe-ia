@@ -5,7 +5,7 @@ Asistente full-stack que genera experiencias WebXR completas con un modelo de le
 ## Funciones
 
 - Generación rápida de escenas A-Frame a partir de una descripción compacta: el servidor ensambla un HTML completo con controles de escritorio y XR, interfaz e interacciones comunes.
-- Catálogo de escenas base listas (sistema solar, átomo, célula, volcán y molécula de agua). Se elige una en la pantalla de inicio y el primer pedido ya es un cambio sobre ella, que tarda bastante menos que crear una escena desde cero.
+- Escena base genérica: interfaz, trivia de opción múltiple y un cubo de ejemplo. Todo pedido parte de ella (o del HTML que mande el cliente) y el modelo la adapta con un parche: cambia el cubo por los objetos del tema y arma la trivia. Se puede ver desde la pantalla de inicio antes de pedir el tema.
 - Generación HTML libre con A-Frame, Three.js o ambos cuando la experiencia necesita lógica que no cubre el motor de escenas.
 - Respuesta NDJSON incremental; el HTML libre se muestra mientras se genera y la escena compacta se ensambla al terminar su descripción.
 - Documento HTML completo en un bloque plegable, seguido de una explicación Markdown.
@@ -108,7 +108,7 @@ Comprueba el despliegue en `https://TU-DOMINIO/api/health`. Debe responder con `
 
 - `GET /api/health`: estado y modelos de lenguaje activos.
 - `GET /api/providers`: modelos activos con su nombre y el predeterminado (requiere autenticación).
-- `GET /api/scenes` y `GET /api/scenes/:id`: catálogo de escenas base y el HTML de cada una (requieren autenticación).
+- `GET /api/scenes` y `GET /api/scenes/:id`: escenas de partida (hoy, la escena base genérica con interfaz, trivia y un cubo) y su HTML (requieren autenticación). Un pedido sin `currentHtml` ya parte de esa escena.
 - `POST /api/chat`: recibe `{ "messages": [...], "currentHtml": "...", "provider": "..." }` y transmite líneas NDJSON (`delta`, `status`, `final`, `done`, `error`), o devuelve un único JSON con `?stream=false`.
 
 Otros clientes acceden con `Authorization: Bearer <token>`. La referencia completa, con ejemplos, está en [docs/api.md](docs/api.md). Para conectar Orbit XR a un agente con avatar (por ejemplo, el creador de profesores del AI Lab), sigue [docs/integracion-agentes.md](docs/integracion-agentes.md).

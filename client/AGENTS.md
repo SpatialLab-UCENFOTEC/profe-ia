@@ -69,7 +69,7 @@ test/                        # tsx --test: streamParser, previewDiagnostics, col
 ### Hooks
 
 - **`hooks/useAuth.ts`**: estado de sesión. Consulta `/api/auth/status` al montar, expone `login` (`/api/auth/login`) y `lock(mensaje)` para volver a la pantalla de acceso cuando el chat devuelve 401.
-- **`hooks/useSceneCatalog.ts`**: lista de escenas base (`/api/scenes`). `App.startFromScene` pide el HTML de la elegida a `/api/scenes/:id` y la carga como primera respuesta, sin llamar al modelo.
+- **`hooks/useSceneCatalog.ts`**: escenas de partida (`/api/scenes`; hoy solo la base genérica, de la que el servidor parte igual si el pedido va sin `currentHtml`). `App.startFromScene` pide el HTML de la elegida a `/api/scenes/:id` y la carga como primera respuesta, sin llamar al modelo.
 
 ### Componentes de propósito general
 
@@ -82,7 +82,7 @@ test/                        # tsx --test: streamParser, previewDiagnostics, col
 ### Chat (`components/chat/`)
 
 - **`ChatPane.tsx`**: columna izquierda. Compone `TopBar`, el área de conversación y `Composer`. Muestra `WelcomeScreen` si no hay mensajes visibles y `MessageList` si los hay.
-- **`WelcomeScreen.tsx`**: pantalla vacía con sugerencias (cada una llama a `onSuggestion`) y el catálogo de escenas base (`onScene`).
+- **`WelcomeScreen.tsx`**: pantalla vacía con sugerencias (cada una llama a `onSuggestion`) y el botón para ver la escena base (`onScene`).
 - **`MessageList.tsx`**: lista de mensajes y mensaje en streaming. **Es dueño del auto-scroll** (`endRef` + efecto).
 - **`MessageItem.tsx`**: exporta `MessageItem` (mensaje con HTML desplegable, markdown y correcciones técnicas) y `StreamingMessage` (mensaje mientras llega la respuesta).
 - **`Composer.tsx`**: textarea, botón de enviar y banner de error. **Maneja Enter / Shift+Enter y el submit**; solo expone `onSend()` al padre.

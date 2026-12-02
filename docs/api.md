@@ -91,20 +91,19 @@ Requiere autenticación. Lista los modelos de lenguaje activos y cuál se usa po
 
 ### `GET /api/scenes`
 
-Requiere autenticación. Lista las escenas base listas para partir de ellas.
+Requiere autenticación. Lista las escenas de partida. Hoy hay una, la escena base genérica (interfaz, trivia y un cubo de ejemplo).
 
 ```json
 {
   "scenes": [
-    { "id": "sistema-solar", "title": "Sistema solar", "description": "..." },
-    { "id": "atomo", "title": "Átomo de carbono", "description": "..." }
+    { "id": "base", "title": "Escena base", "description": "..." }
   ]
 }
 ```
 
 ### `GET /api/scenes/:id`
 
-Requiere autenticación. Devuelve `{ "id", "title", "description", "html" }`, donde `html` es el documento completo, igual al que entrega `/api/chat`. Para modificar la escena, envíalo como `currentHtml` en el siguiente `POST /api/chat`: el modelo responde con un cambio sobre ella en vez de rehacerla. Un `id` que no existe responde `404` con las opciones válidas en `error`.
+Requiere autenticación. Devuelve `{ "id", "title", "description", "html" }`, donde `html` es el documento completo, igual al que entrega `/api/chat`. Sirve para mostrar la escena antes del primer pedido; para modificarla, envíala como `currentHtml` en el siguiente `POST /api/chat`. Un `id` que no existe responde `404` con las opciones válidas en `error`.
 
 ### `POST /api/chat`
 
@@ -115,7 +114,7 @@ Genera o modifica una experiencia.
 | Campo | Tipo | Obligatorio | Descripción |
 |---|---|---|---|
 | `messages` | `{ role, content }[]` | Sí | Historial de 1 a 30 mensajes. `role` es `"user"` o `"assistant"` (`"model"` se acepta como alias). `content` no puede estar vacío ni superar 8000 caracteres. El último mensaje debe ser del usuario. |
-| `currentHtml` | `string` | No | Documento HTML vigente (hasta 250 000 caracteres). Si se envía, el modelo lo toma como base y puede responder con un parche en lugar de regenerarlo todo. |
+| `currentHtml` | `string` | No | Documento HTML vigente (hasta 250 000 caracteres). Si se envía, el modelo lo toma como base y puede responder con un parche en lugar de regenerarlo todo. Si no se envía, el servidor parte de la escena base genérica y el modelo la adapta al tema. |
 | `provider` | `string` | No | `id` del modelo de lenguaje que debe responder (ver `GET /api/providers`). Si se omite, se usa el predeterminado. Un id desconocido devuelve `400`. |
 
 Para conversar sobre una experiencia ya creada, envía en `messages` solo los textos de las respuestas anteriores (el contenido de `<assistant-response>`) y el último HTML en `currentHtml`, igual que hace el frontend. Así el historial no repite documentos completos.

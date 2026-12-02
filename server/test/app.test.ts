@@ -333,27 +333,40 @@ describe("Acceso por token de API", () => {
   });
 });
 
-describe("Catálogo de escenas base", () => {
+describe("Escena base", () => {
   it("exige sesión o token y lista las escenas", async () => {
     const app = testApp();
     await request(app).get("/api/scenes").expect(401);
-    await request(app).get("/api/scenes/sistema-solar").expect(401);
+    await request(app).get("/api/scenes/base").expect(401);
     const agent = await authenticatedAgent(app);
     const list = await agent.get("/api/scenes").expect(200);
     const ids = (list.body.scenes as { id: string }[]).map((scene) => scene.id);
-    assert.ok(ids.includes("sistema-solar"));
+    assert.deepEqual(ids, ["base"]);
     const byToken = await request(app).get("/api/scenes").set("Authorization", `Bearer ${API_TOKEN}`).expect(200);
     assert.deepEqual(byToken.body, list.body);
   });
 
   it("entrega el HTML de una escena y 404 si no existe", async () => {
     const app = testApp();
-    const scene = await request(app).get("/api/scenes/atomo").set("Authorization", `Bearer ${API_TOKEN}`).expect(200);
-    assert.equal(scene.body.id, "atomo");
+    const scene = await request(app).get("/api/scenes/base").set("Authorization", `Bearer ${API_TOKEN}`).expect(200);
+    assert.equal(scene.body.id, "base");
     assert.match(scene.body.html, /profeia-scene-spec/);
     assert.match(scene.body.html, /profeia-preview-monitor/);
     const missing = await request(app).get("/api/scenes/constructor").set("Authorization", `Bearer ${API_TOKEN}`).expect(404);
-    assert.match(missing.body.error, /sistema-solar/);
+    assert.match(missing.body.error, /base/);
+  });
+
+  it("un pedido sin currentHtml parte de la escena base y uno con currentHtml la respeta", async () => {
+    const seen: (string | undefined)[] = [];
+    const app = testApp(async (_messages, currentHtml) => { seen.push(currentHtml); return chunks("<assistant-response>ok</assistant-response>"); });
+    const agent = await authenticatedAgent(app);
+    await agent.post("/api/chat?stream=false").send({ messages: [{ role: "user", content: "Un volcán" }] }).expect(200);
+    await agent.post("/api/chat?stream=false").send({ messages: [{ role: "user", content: "Un volcán" }], currentHtml: "" }).expect(200);
+    await agent.post("/api/chat?stream=false").send({ messages: [{ role: "user", content: "Rojo" }], currentHtml: "<html>propio</html>" }).expect(200);
+    const base = (await agent.get("/api/scenes/base").expect(200)).body.html;
+    assert.equal(seen[0], base);
+    assert.equal(seen[1], base);
+    assert.equal(seen[2], "<html>propio</html>");
   });
 });
 
