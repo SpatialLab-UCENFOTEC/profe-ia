@@ -46,11 +46,12 @@ export function createGeminiProvider({ apiKey, model, temperature = 0.45, thinki
 
 /**
  * Resuelve GEMINI_THINKING_LEVEL: minimal/low/medium/high, o "default" para el del modelo.
- * Sin valor, "low" en modelos gemini-3 (los 2.x no aceptan thinkingLevel); en cualquier otro
- * modelo, "default". Lanza si el valor explícito no es válido.
+ * Sin valor, "minimal" en modelos gemini-3 (los 2.x no aceptan thinkingLevel); en cualquier otro
+ * modelo, "default". Medido 2026-12-03 con la escena base y gemini-3.6-flash: crear se ve a los
+ * 6,9 s con "minimal" contra 13,2 s con "low", con la misma escena completa. Lanza si el valor explícito no es válido.
  */
 export function resolveThinkingLevel(model: string, rawEnvValue: string | undefined): ThinkingLevelName | undefined {
-  const setting = rawEnvValue?.trim().toLowerCase() || (model.startsWith("gemini-3") ? "low" : "default");
+  const setting = rawEnvValue?.trim().toLowerCase() || (model.startsWith("gemini-3") ? "minimal" : "default");
   if (setting === "default") return undefined;
   if (!(THINKING_LEVELS as readonly string[]).includes(setting)) {
     throw new Error(`GEMINI_THINKING_LEVEL debe ser uno de: ${THINKING_LEVELS.join(", ")}, default (valor actual: ${setting}).`);
@@ -60,7 +61,7 @@ export function resolveThinkingLevel(model: string, rawEnvValue: string | undefi
 
 /**
  * Variables: GEMINI_API_KEY (obligatoria), GEMINI_MODEL (por defecto gemini-3.6-flash),
- * GEMINI_THINKING_LEVEL (minimal|low|medium|high|default; sin valor, low en gemini-3).
+ * GEMINI_THINKING_LEVEL (minimal|low|medium|high|default; sin valor, minimal en gemini-3).
  */
 export const geminiDefinition: ProviderDefinition = {
   id: "gemini",
