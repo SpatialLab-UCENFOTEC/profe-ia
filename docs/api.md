@@ -261,7 +261,7 @@ Cada adaptador lee sus propias variables. Si un adaptador activo no tiene lo que
 | Id | Qué usa | Variables | Notas |
 |---|---|---|---|
 | `claude-cli` | La CLI de Claude Code (`claude -p`) con la sesión iniciada en la máquina del servidor. | `CLAUDE_CLI_MODEL` (por defecto `haiku`; también `sonnet`, `opus` o un ID completo), `CLAUDE_CLI_PATH`, `CLAUDE_CLI_MAX_OUTPUT_TOKENS` (64000). | No necesita clave de API. Solo sirve en local: **no funciona en Railway**. Se ejecuta sin herramientas, sin MCP, sin configuración del proyecto y fuera del repositorio. |
-| `gemini` | La API de Google AI Studio con el SDK `@google/genai`. | `GEMINI_API_KEY` (obligatoria), `GEMINI_MODEL` (por defecto `gemini-3.6-flash`), `GEMINI_THINKING_LEVEL` (`minimal`\|`low`\|`medium`\|`high`\|`default`; sin valor, `low` en modelos `gemini-3`). | Funciona en cualquier servidor con acceso a Internet. Con `gemini-3`, menos razonamiento interno (`low`) baja crear una escena de 26-31 s a 7-9 s. |
+| `gemini` | La API de Google AI Studio con el SDK `@google/genai`. | `GEMINI_API_KEY` (obligatoria), `GEMINI_MODEL` (por defecto `gemini-3.6-flash`), `GEMINI_THINKING_LEVEL` (`minimal`\|`low`\|`medium`\|`high`\|`default`; sin valor, `minimal` en modelos `gemini-3`). | Funciona en cualquier servidor con acceso a Internet. Con `gemini-3` y la escena base, `minimal` muestra una escena nueva a los 6,9 s contra 13,2 s con `low` (medido 2026-12-03). |
 
 ### Añadir otro modelo
 
