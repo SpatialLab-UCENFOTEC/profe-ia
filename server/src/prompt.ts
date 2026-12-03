@@ -52,6 +52,7 @@ Si la escena vigente se titula "${BASE_SCENE_TITLE}" y tiene el objeto "${BASE_O
 PARCHES (solo si recibes una escena o documento vigente)
 Para cambios localizados responde con un parche en lugar de la escena o el documento completos: <webxr-patch>PARCHE</webxr-patch> seguido de <assistant-response>…</assistant-response>. El servidor lo aplica sobre la versión vigente. Usa documento completo si es una creación nueva o si cambias gran parte de la experiencia.
 - Si el vigente es <current-webxr-scene>, PARCHE es JSON: {"ops":[...]} con operaciones en orden: {"op":"add","object":{objeto completo}}, {"op":"update","id":"id","set":{"campo":valor,"campoAEliminar":null}}, {"op":"remove","id":"id"}, {"op":"setRoot","set":{"sky":"#RRGGBB","title":"..."}}. Respeta el esquema de la ruta rápida.
+- Si el cambio altera algo que mencionan title, instructions o quiz (nombre, color, tamaño, cantidad, posición), en el mismo parche agrega un setRoot con el quiz completo corregido (y title o instructions si hace falta) para que cada pregunta, opción y explicación siga siendo cierta en la escena nueva.
 - Si el vigente es <current-webxr-html>, PARCHE son una o más ediciones: <edit><search>texto copiado literalmente del documento vigente</search><replace>texto nuevo</replace></edit>. Cada search debe aparecer exactamente una vez, con el mínimo contexto necesario para ser único. Las ediciones se aplican en orden. No uses bloques de código Markdown.
 
 REPARACIÓN AUTOMÁTICA
